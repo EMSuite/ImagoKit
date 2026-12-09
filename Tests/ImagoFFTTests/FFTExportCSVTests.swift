@@ -124,6 +124,41 @@ private struct ExportPins: Decodable, Sendable {
         }
     }
 
+    /// EMS#1204: with a window or filter on, the exports said "NO window". The header's `preprocess` changes the transform
+    /// line (and the spots sentence that points at it); nil, empty and blank keep the pinned text byte for byte.
+    @Test func preprocessIsNamedOnTheTransformLine() throws {
+        let pins = try ExportPins.load()
+        let c = try #require(pins.radial.first { $0.expected != nil })
+        let i = c.input
+        let profile = try #require(RadialProfile(width: dbl(i.widthBits), units: i.units, mean: i.meanBits.map(dbl), count: i.count))
+        func radial(_ preprocess: String?) -> String? {
+            var h = i.header.header
+            h.preprocess = preprocess
+            return RadialProfileCSV.text(profile, header: h, title: "macTEM radial profile",
+                                         validation: pins.constants.profileValidation, lineage: pins.constants.lineage)
+        }
+        #expect(i.header.header.preprocess == nil)
+        for none in [nil, "", "  \n"] as [String?] { #expect(radial(none) == c.expected) }
+        let on = try #require(radial("Hann window, Gaussian smoothing σ 2 px"))
+        let line = try #require(on.split(separator: "\n").first { $0.hasPrefix("# transform:") })
+        #expect(line.contains("AFTER preprocessing (Hann window, Gaussian smoothing σ 2 px)"))
+        #expect(!on.contains("NO window") && !on.contains("NOT removed"))
+        #expect(on.replacingOccurrences(of: String(line), with: "# transform: \(FFTExportText.transformNote)") == c.expected)
+
+        let s = try #require(pins.spots.first { $0.expected != nil })
+        let j = s.input
+        let rows = j.rows.map { SpotsCSV.Row(number: $0.number, measured: $0.m.measurement, inMask: $0.inMask) }
+        var h = j.header.header
+        h.preprocess = "Hann window"
+        let spots = try #require(SpotsCSV.text(rows: rows, omitted: j.omitted, maskRadius: dbl(j.maskRadiusBits),
+                                               maskEdge: dbl(j.maskEdgeBits), notes: j.notes, header: h, title: "macTEM spots",
+                                               validation: pins.constants.spotsValidation, lineage: pins.constants.lineage))
+        #expect(spots.contains("# transform: \(FFTExportText.transformSentence(preprocess: "Hann window"))"))
+        #expect(spots.contains("AFTER preprocessing (Hann window)"))
+        #expect(!spots.contains("NO window") && !spots.contains("(the transform above is not)"))
+        #expect(FFTExportText.spotSentence(preprocess: nil) == FFTExportText.spotNote)
+    }
+
     @Test func subjectAndNoFileWithoutBins() throws {
         #expect(FFTExportText.subject(crop: nil, imageWidth: 2048, imageHeight: 1024) == "the whole image, 2048 x 1024 px")
         #expect(FFTExportText.subject(crop: PixelCrop(row: 404, col: 812, height: 256, width: 256), imageWidth: 1, imageHeight: 1)

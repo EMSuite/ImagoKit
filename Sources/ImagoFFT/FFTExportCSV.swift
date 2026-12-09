@@ -38,21 +38,42 @@ public nonisolated struct FFTExportHeader: Sendable, Equatable {
     public var spacingY: Double
     public var unitsX: String
     public var unitsY: String
+    /// What was done to the region's pixels before the transform, in the caller's words ("Hann window, Gaussian smoothing σ 2 px");
+    /// nil when the transform is of the pixels as read. The `# transform:` line of every export names it.
+    public var preprocess: String?
 
     public init(software: String, fileName: String, object: String, imageWidth: Int, imageHeight: Int,
                 x: AxisCalibration?, y: AxisCalibration?, notes: [String], crop: PixelCrop?,
                 spectrumWidth: Int, spectrumHeight: Int, spacingX: Double, spacingY: Double,
-                unitsX: String, unitsY: String) {
+                unitsX: String, unitsY: String, preprocess: String? = nil) {
         self.software = software; self.fileName = fileName; self.object = object
         self.imageWidth = imageWidth; self.imageHeight = imageHeight; self.x = x; self.y = y; self.notes = notes
         self.crop = crop; self.spectrumWidth = spectrumWidth; self.spectrumHeight = spectrumHeight
         self.spacingX = spacingX; self.spacingY = spacingY; self.unitsX = unitsX; self.unitsY = unitsY
+        self.preprocess = preprocess
     }
 }
 
 public nonisolated enum FFTExportText {
     public static let transformNote = "unnormalised forward FFT of the region's pixels as read: NO window, the mean NOT removed "
         + "(the DC bin is the region's sum and is not drawn); |F|^2 centred, the zero frequency at bin (height/2, width/2)"
+    /// The `# transform:` sentence. Without `preprocess` (nil, empty or blank) it is `transformNote`, byte for byte; with it,
+    /// the sentence says the transform is of the pixels after that preprocessing and no longer claims "no window".
+    public static func transformSentence(preprocess: String?) -> String {
+        guard let done = preprocess?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty else { return transformNote }
+        return "unnormalised forward FFT of the region's pixels AFTER preprocessing (\(CSVText.headerValue(done))), not of the pixels "
+            + "as read (the DC bin is the preprocessed region's sum and is not drawn); |F|^2 centred, the zero frequency at bin "
+            + "(height/2, width/2)"
+    }
+
+    /// The spots sentence. With `preprocess` set, the words "(the transform above is not)" would be wrong where the
+    /// preprocessing holds a window, so they give way to a pointer at the transform line.
+    public static func spotSentence(preprocess: String?) -> String {
+        guard let done = preprocess?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty else { return spotNote }
+        return spotNote.replacingOccurrences(of: "(the transform above is not)",
+                                             with: "(for the transform drawn and profiled, see the transform line)")
+    }
+
     public static let spotNote = "spots: the centroid of |F|^2 (power weights) over the 5 x 5 bins around the largest power within "
         + "2 bins of the click, measured on a Hann-windowed, mean-removed copy of the region (the transform above is not); "
         + "d = 1/|q|; neighbour = another peak above 10 % of the spot's power within 3 bins (d may be off by up to 0.3 %); "
@@ -97,7 +118,7 @@ public nonisolated enum RadialProfileCSV {
         let unit = CSVText.headerValue(profile.units)
         var lines = ["# \(CSVText.headerValue(title))"]
         lines += FFTExportText.commonLines(h)
-        lines.append("# transform: \(FFTExportText.transformNote)")
+        lines.append("# transform: \(FFTExportText.transformSentence(preprocess: h.preprocess))")
         lines.append("# mean |F|^2: the mean over the pixels of each bin of |F|^2 of that transform (not log, not divided by anything)")
         lines.append("# bin width: \(CSVText.number(profile.width)) \(unit) (\(CSVText.number(profile.width * shown.factor)) \(shown.label))")
         lines.append("# bins: bin k spans [k*width, (k+1)*width) in |q|; the centre is (k + 1/2)*width; bin 0 (the DC bin) is not written")
@@ -142,8 +163,8 @@ public nonisolated enum SpotsCSV {
         let shownQ = FFTUnits.reciprocal(first.measured.q, realUnit: first.measured.units).label
         var lines = ["# \(CSVText.headerValue(title))"]
         lines += FFTExportText.commonLines(h)
-        lines.append("# \(FFTExportText.spotNote)")
-        lines.append("# transform: \(FFTExportText.transformNote)")
+        lines.append("# \(FFTExportText.spotSentence(preprocess: h.preprocess))")
+        lines.append("# transform: \(FFTExportText.transformSentence(preprocess: h.preprocess))")
         lines.append("# listed: \(rows.count) measured spots; not listed: \(omitted) (measuring, refused, no peak, or of another region)")
         lines.append("# mask: radius \(CSVText.number(maskRadius)) bins, edge \(CSVText.number(maskEdge)) bins (the masked inverse)")
         lines.append("# qx, qy: from the centre of the spectrum, signed, in \(reciprocalUnit); Friedel partners are not listed")
