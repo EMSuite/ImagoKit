@@ -6,6 +6,13 @@ Every number is held by regression tests against NumPy 2.5.4, SciPy 1.18.1 and s
 Entries from 0.8.1 on are written by release-please from the merged pull requests' titles. A moved fixture is listed under
 "Fixtures and tests" (a `test:` title, or one `test:` line per fixture in the pull request's commit override).
 
+## [0.13.1](https://github.com/EMSuite/ImagoKit/compare/0.13.0...0.13.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* FFT exports name the preprocessing instead of saying no window ([#121](https://github.com/EMSuite/ImagoKit/issues/121)) ([be70825](https://github.com/EMSuite/ImagoKit/commit/be708254af8e604548d752de7fcd4d193eea35e0))
+
 ## [0.13.0](https://github.com/EMSuite/ImagoKit/compare/0.12.0...0.13.0) (2026-11-28)
 
 
