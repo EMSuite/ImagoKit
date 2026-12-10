@@ -1,5 +1,5 @@
 # ImagoKit CI: the test suite (`swift test -c release`) on every pull request; after merge the consumer check, the README
-# consumer and an iOS Simulator build; on a tag, the CHANGELOG version check; on every push, the private-reference scan.
+# consumer, and an iOS Simulator build in its own job; on a tag, the CHANGELOG version check; on every push, the private-reference scan.
 #
 # Package.swift declares macOS 15 and iOS 18 with tools 6.2, so the runner needs a Swift 6.2 or newer toolchain; the
 # macos-26 image with Xcode 26.6, pinned below, carries both.
@@ -71,7 +71,7 @@ jobs:
         run: swift test -c release
 
   post-merge:
-    name: Consumer checks and iOS build (after merge)
+    name: Consumer checks (after merge)
     # Not on pull requests: the free plan's macOS runners are scarce, so the extra builds run on main, tags and by hand.
     if: github.event_name != 'pull_request'
     # GitHub's runner, always: it has the iOS Simulator platform installed, which the Mac runner's user does not
@@ -84,6 +84,16 @@ jobs:
         run: tools/consumer-check/run.sh
       - name: README consumer (the README's program compiled and run, drift-checked line by line)
         run: tools/readme-consumer/run.sh
+
+  ios:
+    name: iOS build (after merge)
+    # Its own job, so a red consumer check cannot hide it: the kit is one of the libraries under the iPadOS app.
+    # Not on pull requests, and on GitHub's runner, for the reasons the consumer checks give.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
       - name: Build the libraries for iOS (Simulator, not run)
         run: xcodebuild -scheme ImagoKit-Package -destination 'generic/platform=iOS Simulator' -quiet build
 

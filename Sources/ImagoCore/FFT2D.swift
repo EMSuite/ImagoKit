@@ -473,10 +473,16 @@ public nonisolated final class FFT2D: FFT2DTransform, @unchecked Sendable {
         let bands = count * length >= parallelElements ? min(count, ProcessInfo.processInfo.activeProcessorCount) : 1
         guard bands > 1 else { withScratch(scratchCount) { body(0..<count, $0) }; return }
         let per = (count + bands - 1) / bands
-        DispatchQueue.concurrentPerform(iterations: bands) { band in
-            let lo = band * per, hi = min(count, lo + per)
-            guard lo < hi else { return }
-            withScratch(scratchCount) { body(lo..<hi, $0) }
+        // `body` is not Sendable (it works on the caller's buffers through pointers), and the bands call it at once. That is safe
+        // here by construction: the ranges are disjoint, each band has its own scratch, and `concurrentPerform` returns only when
+        // every band has. Said to the compiler once, so a consumer's build of the kit carries no warning (ImagoKit#124).
+        withoutActuallyEscaping(body) { escapable in
+            nonisolated(unsafe) let work = escapable
+            DispatchQueue.concurrentPerform(iterations: bands) { band in
+                let lo = band * per, hi = min(count, lo + per)
+                guard lo < hi else { return }
+                withScratch(scratchCount) { work(lo..<hi, $0) }
+            }
         }
     }
 
