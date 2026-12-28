@@ -26,7 +26,7 @@ struct NoiseLimitPins: Decodable, Sendable {
     }
     struct Law: Decodable, Sendable { let x, d1, d2, tail: Double }
     struct Height: Decodable, Sendable { let rate, area, squaredWidth, height: Double }
-    let objects: [Object], shapes: [Shape], spectra: [Spectrum], fLaw: [Law], heights: [Height]
+    let objects: [Object], shapes: [Shape], spectra: [Spectrum], fLaw: [Law], heights, measuredHeights: [Height]
 
     static let all: NoiseLimitPins = {
         let url = FixtureDirs.fixtures(of: "ImagoFiltersTests").appendingPathComponent("noise-limit-pins.json")
@@ -41,7 +41,7 @@ struct NoiseLimitPins: Decodable, Sendable {
     }
 }
 
-private func close(_ a: Double, _ b: Double, _ rtol: Double) -> Bool { abs(a - b) <= rtol * abs(b) + 1e-12 }
+private func close(_ a: Double, _ b: Double, _ rtol: Double) -> Bool { abs(a - b) <= rtol * abs(b) }
 
 @Test(arguments: NoiseLimitPins.all.objects)
 func objectsMatchTheReference(_ c: NoiseLimitPins.Object) throws {
@@ -57,7 +57,11 @@ func objectsMatchTheReference(_ c: NoiseLimitPins.Object) throws {
     }
     #expect(close(d.contrast, want.contrast, 1e-5), "\(d.contrast) \(want.contrast)")
     #expect(zip(d.mask, NoiseLimitPins.bits(want.mask, c.rows * c.columns)).filter { $0 != $1 }.count <= 2)
-    #expect(try ObjectDetection.separate(d.mask, rows: c.rows, columns: c.columns).count == want.parts)
+    let parts = try ObjectDetection.separate(d.mask, rows: c.rows, columns: c.columns)
+    try #require(parts.count == want.parts)
+    var areas = [Int](repeating: 0, count: parts.count)
+    for l in parts.labels where l > 0 { areas[Int(l) - 1] += 1 }
+    #expect(zip(areas, want.areas).allSatisfy { abs($0 - $1) <= 2 }, "\(areas) \(want.areas)")
 }
 
 @Test(arguments: NoiseLimitPins.all.shapes)
@@ -91,6 +95,10 @@ func spectrumSpotsMatchTheReference(_ c: NoiseLimitPins.Spectrum) throws {
 @Test func theLawsMatchSciPy() {
     for c in NoiseLimitPins.all.fLaw { #expect(close(FLaw.upperTail(c.x, c.d1, c.d2), c.tail, 1e-9), "\(c)") }
     for c in NoiseLimitPins.all.heights { #expect(close(NoiseLimit.height(rate: c.rate, area: c.area, squaredWidth: c.squaredWidth), c.height, 1e-9)) }
+    for c in NoiseLimitPins.all.measuredHeights {
+        let got = NoiseLimit.measuredHeight(rate: c.rate, area: c.area, squaredWidth: c.squaredWidth)
+        #expect(c.height > 1000 ? got == .infinity : close(got, c.height, 1e-9), "\(c) \(got)")
+    }
 }
 
 /// |F|², zero frequency at (rows / 2, columns / 2), by plain sums along each axis.

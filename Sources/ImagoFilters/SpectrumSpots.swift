@@ -7,13 +7,16 @@
 //  METHOD. The power of a noise bin is exponential about its local mean (Welch 1967, IEEE Trans. Audio Electroacoust. 15, 70; the
 //  spectrum may slope, as an amorphous film's does), and the mean of several bins follows a gamma law. At each local maximum the mean
 //  power over one bin, and over discs of radius 1.5 and 3 bins for the broader spots of small particles, is divided by the background:
-//  the highest of the medians of a ring around it, of the arc at its own distance from the centre (so the rings of an amorphous film
-//  are background) and of the line through the centre on either side of it (so the streaks of the picture's edges are background). The
+//  the highest of the medians of a ring around it, of arcs through it at its own distance from the centre, level and tilted by up to
+//  0.15 (so the rings of an amorphous film are background, those of an astigmatic lens too), of the line through the centre on either
+//  side of it and, near the axes, of the rows and columns beside it (so the streaks of the picture's edges are background). The
 //  ratio of two such means follows an F law; its upper tail, times the number of bins and discs tried, is the expected number of such
 //  spots in noise alone.
 //
 //  LIMITS. The law asks for a whole transform (no zero padding) of noise that is even over the picture. A taper correlates neighbouring
-//  bins: pass its axis windows. A film's ring narrower than two bins cannot be told from spots. No Python package has this method;
+//  bins: pass its axis windows. The rings of a film must be wider than about
+//  4 bins: of 24 pictures with rings 4 bins wide at the edge of the spectrum, 7 gave a false spot; with 8 bins none did, for lenses with
+//  an axis ratio up to 1.1. No Python package has this method;
 //  tools/noise-limits/reference.py is a second writing of it on SciPy, and the pins compare the two.
 //
 
@@ -43,6 +46,10 @@ public nonisolated enum SpectrumSpots {
         public let ratio: Double
         /// How many spots this strong the noise alone is expected to give in the whole spectrum (at most 1).
         public let falseAlarms: Double
+
+        public init(row: Int, column: Int, radius: Double, ratio: Double, falseAlarms: Double) {
+            self.row = row; self.column = column; self.radius = radius; self.ratio = ratio; self.falseAlarms = falseAlarms
+        }
     }
 
     /// The spots of `power` (|F|² of a real picture, row-major, zero frequency at (rows / 2, columns / 2), on a linear scale of any
@@ -182,7 +189,8 @@ public nonisolated enum SpectrumSpots {
             return power[r * columns + c]
         }
 
-        /// The highest of the medians of the ring, the arc and the two halves of the radial line, and the number of bins behind it.
+        /// The highest of the medians of the ring, the arcs, the two halves of the radial line and the streaks, and the number of bins
+        /// behind it.
         func background(_ row: Int, _ column: Int, radius: Double) -> (median: Double, count: Int)? {
             let outer = 2 * spacing, inner = max(Double(spacing) / 2, radius + 3)
             var ring: [Double] = []
@@ -194,24 +202,33 @@ public nonisolated enum SpectrumSpots {
             }
             let f = frequency(row, column), q = (f.row * f.row + f.column * f.column).squareRoot(), angle = atan2(f.row, f.column)
             let yStep = Double(rows) / shorter, xStep = Double(columns) / shorter
-            var arc: [Double] = []
-            let from = (radius + 3) / q, to = min(max(48 / q, 0.7), 1.2), steps = max(0, Int(((to - from) * q).rounded(.up)))
-            for off in [-1.0, 0, 1] {
-                for sign in [1.0, -1] {
-                    for i in 0..<steps {
-                        let t = angle + sign * (from + Double(i) * (1 / q))
-                        if let v = value(Double(centreRow) + (q + off) * sin(t) * yStep,
-                                         Double(centreColumn) + (q + off) * cos(t) * xStep) { arc.append(v) }
+            let from = (radius + 3) / q
+            /// Three bins wide, on both sides of the place, `tilt` bins outwards a bin along on one side and inwards on the other.
+            func arc(to end: Double, tilt: Double) -> [Double] {
+                var out: [Double] = []
+                let steps = max(0, Int(((end - from) * q).rounded(.up)))
+                for off in [-1.0, 0, 1] {
+                    for sign in [1.0, -1] {
+                        for i in 0..<steps {
+                            let along = from + Double(i) * (1 / q), t = angle + sign * along, at = (q + off) * (1 + tilt * sign * along)
+                            if let v = value(Double(centreRow) + at * sin(t) * yStep, Double(centreColumn) + at * cos(t) * xStep) { out.append(v) }
+                        }
                     }
                 }
+                return out
             }
+            let level = arc(to: min(max(48 / q, 0.7), 1.2), tilt: 0)
             var best: (median: Double, count: Int)?
             func offer(_ values: [Double], _ count: Int) {
                 let m = Self.median(values)
                 if best.map({ (m, count) > ($0.median, $0.count) }) ?? true { best = (m, count) }
             }
             if ring.count >= 8 { offer(ring, ring.count) }
-            if arc.count >= 8 { offer(arc, arc.count) }
+            if level.count >= 8 { offer(level, level.count) }
+            for tilt in [-0.15, -0.1, -0.05, 0.05, 0.1, 0.15] {
+                let bins = arc(to: 24 / q, tilt: tilt)
+                if bins.count >= 8 { offer(bins, bins.count) }
+            }
             let length = distance(row, column)
             for sign in [1.0, -1] {
                 var line: [Double] = [], u = radius + 3
@@ -221,9 +238,31 @@ public nonisolated enum SpectrumSpots {
                                               Double(centreColumn) + at * Double(column - centreColumn) / length) { line.append(v) }
                     u += 1
                 }
-                if line.count >= 4 { offer(line, min(ring.count, arc.count)) }
+                if line.count >= 4 { offer(line, min(ring.count, level.count)) }
             }
+            let streaks = [abs(row - centreRow) <= spacing ? streak(row, column, radius: radius, alongRows: true) : nil,
+                           abs(column - centreColumn) <= spacing ? streak(row, column, radius: radius, alongRows: false) : nil]
+            for case let streak? in streaks where best.map({ streak > $0 }) ?? true { best = streak }
             return best
+        }
+
+        /// The background of a place on the streaks that a picture's unmatched edges leave along the axes: the median of each row (or
+        /// column) of the spot beside it, averaged as the spot averages its bins.
+        private func streak(_ row: Int, _ column: Int, radius: Double, alongRows: Bool) -> (median: Double, count: Int)? {
+            let k = Int(radius), outer = 2 * spacing
+            var total = 0.0, weight = 0, count = 0
+            for j in -k...k {
+                let share = (-k...k).count { Double(j * j + $0 * $0) <= radius * radius }
+                guard share > 0 else { continue }
+                var line: [Double] = []
+                for u in -outer...outer where abs(u) >= k + 3 {
+                    let r = row + (alongRows ? j : u), c = column + (alongRows ? u : j)
+                    if r >= 0, r < rows, c >= 0, c < columns { line.append(power[r * columns + c]) }
+                }
+                guard line.count >= 4 else { return nil }
+                total += Double(share) * Self.median(line); weight += share; count += line.count
+            }
+            return (total / Double(weight), count)
         }
 
         static func median(_ x: [Double]) -> Double {

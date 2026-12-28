@@ -15,7 +15,9 @@ from skimage.segmentation import watershed
 SMOOTHINGS = (1, 2, 4, 8, 16, 32)
 OUTLINES = (0.5, 0.7, 1, 1.4, 2, 2.8, 4, 5.7, 8, 11.3, 16, 22.6)
 SAMPLES = 1 << 18
-KEPT = 1 - 2 * math.exp(-0.5) / math.sqrt(2 * math.pi) / math.erf(1 / math.sqrt(2))  # variance of a normal law cut at one sigma
+CUT = 1.5
+INSIDE = math.erf(CUT / math.sqrt(2))
+KEPT = 1 - 2 * CUT * math.exp(-CUT * CUT / 2) / math.sqrt(2 * math.pi) / INSIDE  # variance of a normal law cut at CUT sigma
 
 
 def thinned(x):
@@ -25,15 +27,12 @@ def thinned(x):
     return x[:: -(-x.size // SAMPLES) | 1] if x.size > SAMPLES else x
 
 
-def level(values):
-    """Mean and standard deviation of the background: a normal law cut at one sigma on both sides, by its two moments."""
-    x = thinned(values).astype(float)
+def level(x):
+    """Mean and standard deviation of the background: a normal law cut at 1.5 sigma on both sides, by its two moments."""
     m = float(np.median(x))
     s = 1.4826 * float(np.median(np.abs(x - m)))
-    if s == 0:
-        s = float(x.std())
     for _ in range(200):
-        y = x[np.abs(x - m) < s]
+        y = x[np.abs(x - m) < CUT * s]
         if y.size < 16:
             break
         s1, m1 = math.sqrt(float(y.var()) / KEPT), float(y.mean())
@@ -45,20 +44,45 @@ def level(values):
 
 
 def noise(e):
-    """Background level, noise and the squared full width at half maximum of the noise's correlation."""
-    m, s = level(e)
-    if s == 0:
-        return m, 0.0, 1.0
+    """Background level, noise, the squared full width at half maximum of the noise's correlation, and the noise's skewness towards
+    the objects, read from the other side, where they are not."""
+    x = thinned(e).astype(float)
+    m, s = level(x)
+    if not s > 0:
+        return m, 0.0, 1.0, 0.0
     gy, gx = np.diff(e, axis=0)[:, :-1], np.diff(e, axis=1)[:-1]
     far = (e[:-1, :-1] - m) < s
     g2 = math.sqrt(np.mean(gy[far].astype(float) ** 2) * np.mean(gx[far].astype(float) ** 2))
-    return m, s, max(4 * math.log(2) * s * s / g2, 1.0) if g2 > 0 else 1.0
+    f2 = max(4 * math.log(2) * s * s / g2, 1.0) if g2 > 0 else 1.0
+    ground = np.count_nonzero(np.abs(x - m) < CUT * s) / INSIDE
+    low = np.sort(x)[min(x.size - 1, int(0.02275 * ground))]  # two sigma below, were the law normal
+    return m, s, f2, 2 * (2 - (m - low) / s)
 
 
-def limit(rate, area, fwhm2):
-    """The height, in noise standard deviations, that `rate` maxima of pure noise are expected to pass."""
-    f = lambda z: area / fwhm2 * 4 * math.log(2) * (2 * math.pi) ** -1.5 * z * math.exp(-z * z / 2) - rate
-    return optimize.brentq(f, 1.0, 40, xtol=1e-12) if f(1.0) > 0 else 1.0
+def freedom(area, fwhm2):
+    """The degrees of freedom of the noise measured on a smooth field: its independent patches, times what the cut law keeps."""
+    return 0.45 * 0.8825 * area / fwhm2
+
+
+def limit(rate, area, fwhm2, measured=True):
+    """The height, in measured noise standard deviations, that `rate` maxima of pure noise are expected to pass: Worsley's t field."""
+    v = freedom(area, fwhm2) if measured else math.inf
+    if v < 3:
+        return math.inf
+    scale = area / fwhm2 * 4 * math.log(2) * (2 * math.pi) ** -1.5
+    if v < 1e6:
+        scale *= math.exp(math.lgamma((v + 1) / 2) - math.lgamma(v / 2)) / math.sqrt(v / 2)
+        f = lambda z: math.log(scale * z) - (v - 1) / 2 * math.log1p(z * z / v) - math.log(rate)
+    else:
+        f = lambda z: math.log(scale * z) - z * z / 2 - math.log(rate)
+    if f(1.0) <= 0:
+        return 1.0
+    return optimize.brentq(f, 1.0, 1000, xtol=1e-12) if f(1000.0) < 0 else math.inf
+
+
+def skewed(z, skew):
+    """The height of the same probability under a skewed law (Cornish and Fisher's first term)."""
+    return z + skew * (z * z - 1) / 6
 
 
 def edge_factor(n, sigma):
@@ -96,16 +120,20 @@ def despiked(im):
     md = ndi.median_filter(im, 3)
     r = np.abs(im - md)
     s = 1.4826 * float(np.median(thinned(r)))
-    return im if s == 0 else np.where(r > 1.25 * limit(0.01, im.size, 1.0) * s, md, im)
+    return im if s == 0 else np.where(r > 1.25 * limit(0.01, im.size, 1.0, False) * s, md, im)
 
 
-def attempt(im, side, sigma, scale, rate, grounds):
+def attempt(im, side, sigma, scale, rate, grounds, fine):
     s = ndi.gaussian_filter(im, sigma)
     grow = edge_factor(im.shape[0], sigma)[:, None] * edge_factor(im.shape[1], sigma)[None]
     e = (s - grounds[scale] if scale else s) * side
-    m, n, f2 = noise(e)
+    m, n, f2, skew = noise(e)
+    if n == 0:
+        return None
+    # The skewness read here less two standard errors, or the finest smoothing's carried on: white noise loses it as 1 / sigma.
+    skew = max(0.0, skew - 11 / math.sqrt(freedom(im.size, f2) / 0.45), fine / sigma)
     e = e - m
-    high = limit(rate, im.size, f2) * n
+    high = skewed(limit(rate, im.size, f2), skew) * n
     seeds = e > high * grow
     if not seeds.any():
         return None
@@ -128,8 +156,11 @@ def attempt(im, side, sigma, scale, rate, grounds):
 
 
 def find(im, side=None, sigma=None, uneven=False, rate=0.01):
-    im = despiked(im.astype(np.float32))
+    im = despiked((im.astype(float) - float(np.median(thinned(im)))).astype(np.float32))
     S = min(im.shape)
+    # Counts too few, or rounding too coarse, for a normal law: smooth over at least 50 pixels that differ from the most common value.
+    apart = float(np.mean(im != np.median(im)))
+    least = math.sqrt(50 / (4 * math.pi * apart)) if 0 < apart < 0.6 else 0
     scales = [None]
     if uneven:
         scales = [S // 16 >> k for k in range(12) if S // 16 >> k >= 16] or [16]
@@ -138,17 +169,20 @@ def find(im, side=None, sigma=None, uneven=False, rate=0.01):
         for p in ((side,) if side else (1, -1))
         for b in scales
         for g in ((sigma,) if sigma else SMOOTHINGS)
+        if g >= least
         if sigma or g == 1 or (g <= S / 20 and (b is None or g <= b / 4))
     ]
     grounds = {b: background(im, b) for b in scales if b}
+    s = ndi.gaussian_filter(im, 1)
+    fine = {(p, b): noise((s - grounds[b] if b else s) * p)[3] for p in (1, -1) for b in scales}
     best = None
     for p, g, b in tries:
-        r = attempt(im, p, g, b, rate / len(tries), grounds)
+        r = attempt(im, p, g, b, rate / len(tries), grounds, fine[p, b])
         if r and (best is None or r["sharpness"] > best["sharpness"]):
             best = r
     if best is None:
         return None
-    best["mask"] = redrawn(im, best, grounds)
+    best["mask"] = redrawn(im, best, grounds, least)
     holes = label(~best["mask"], connectivity=1)
     c = np.bincount(holes.ravel())
     small = c <= math.pi * (1.1774 * best["sigma"]) ** 2
@@ -165,7 +199,19 @@ def core(owner):
     return np.where((owner > 0) & (2 * d >= deepest[owner]), owner, 0)
 
 
-def redrawn(im, best, grounds):
+def standing(new, e, level, n, sigma):
+    """The pieces of `new` larger than the smoothing's resolution element whose inside rises three times the noise above the outline's
+    level: the rest are crumbs of objects too weak for it."""
+    lab = label(new, connectivity=2)
+    keep = np.bincount(lab.ravel()) > math.pi * (1.1774 * sigma) ** 2
+    present = np.arange(1, lab.max() + 1)
+    if len(present):
+        keep[1:] &= np.asarray(ndi.median(e - level, core(lab), present)) > 3 * n
+    keep[0] = False
+    return lab, keep
+
+
+def redrawn(im, best, grounds, least=0):
     """Each object's outline at half its own height, on the finest smoothing whose noise is a sixth of that height: the smoothing
     that finds an object widens it. An object too weak for any finer smoothing keeps the outline it was found with."""
     found = label(best["mask"], connectivity=2)
@@ -176,12 +222,12 @@ def redrawn(im, best, grounds):
     out = np.zeros(im.shape, bool)
     waiting = np.ones(count + 1, bool)
     waiting[0] = False
-    for sigma in OUTLINES:
+    for sigma in (o for o in OUTLINES if o >= least):
         if sigma >= best["sigma"] or not waiting.any():
             break
         s = ndi.gaussian_filter(im, sigma)
         e = (s - grounds[best["scale"]] if best["scale"] else s) * best["side"]
-        m, n, _ = noise(e)
+        m, n = noise(e)[:2]
         e = e - m
         inside, ready, height, new = first, waiting.copy(), np.zeros(count + 1), None
         for _ in range(2):
@@ -191,17 +237,50 @@ def redrawn(im, best, grounds):
             ready &= (height > 0) & (height >= 6 * n)
             new = ready[owner] & (e > height[owner] / 2)
             inside = core(np.where(new, owner, 0))
-        lab = label(new, connectivity=2)
-        keep = np.bincount(lab.ravel()) > math.pi * (1.1774 * sigma) ** 2
-        clear, held = np.zeros(lab.max() + 1, bool), np.zeros(lab.max() + 1, bool)
-        clear[lab[e > height[owner] / 2 + 3 * n]] = True  # rises three times the noise above the outline's height: no crumb
+        lab, keep = standing(new, e, height[owner] / 2, n, sigma)
+        held = np.zeros(lab.max() + 1, bool)
         held[lab[best["mask"]]] = True
-        keep &= clear & held
-        keep[0] = False
+        keep &= held
         new = keep[lab]
         out |= new
         waiting[owner[new]] = False
-    return out | waiting[found]
+    out |= waiting[found]
+    # What is left over: a weaker object beside a stronger one, found with it as one. It stands alone above three times the noise at some
+    # smoothing (the stronger one's soft edge hangs together with it), and the smoothing that found both would have found it without the other.
+    first = True
+    for sigma in (o for o in OUTLINES if least <= o < best["sigma"]):
+        s = ndi.gaussian_filter(im, sigma)
+        e = (s - grounds[best["scale"]] if best["scale"] else s) * best["side"]
+        m, n = noise(e)[:2]
+        e = e - m
+        if first and not (ndi.gaussian_filter(np.where(best["mask"] & ~out, e, 0).astype(im.dtype), best["sigma"]) > best["limit"]).any():
+            break  # mostly nothing but soft edges is left over, and all of it together would not have been found
+        first = False
+        above = (best["mask"] & (e > 3 * n)) | out
+        while True:
+            lab = label(above, connectivity=2)
+            alone = np.ones(lab.max() + 1, bool)
+            alone[lab[out]] = False
+            alone[0] = False
+            left = np.where(alone[lab], lab, 0)
+            present = np.unique(left[left > 0])
+            if not len(present):
+                break
+            height = np.zeros(lab.max() + 1)
+            inside = core(left)
+            height[present] = ndi.median(e, inside, present)
+            new = (left > 0) & (height[left] >= 6 * n) & (e > height[left] / 2)
+            lab, keep = standing(new, e, height[left] / 2, n, sigma)
+            if not keep.any():
+                break
+            own = ndi.gaussian_filter(np.where(keep[lab], e, 0).astype(im.dtype), best["sigma"])
+            found_too = np.zeros(lab.max() + 1, bool)
+            found_too[lab[own > best["limit"]]] = True
+            keep &= found_too
+            if not keep.any():
+                break
+            out |= keep[lab]
+    return out
 
 
 def separate(mask, neck=0.9, pixels=1.5):
@@ -240,6 +319,9 @@ def separate(mask, neck=0.9, pixels=1.5):
 
 
 # ---- spots of a power spectrum
+
+TILTS = (0, -0.15, -0.1, -0.05, 0.05, 0.1, 0.15)
+ARC = 24
 
 def window_correlation(w, count=7):
     """Correlation of the power of noise bins `d` apart, d = 0..<count, for a taper `w` along one axis (1, 0, 0... for none)."""
@@ -280,16 +362,23 @@ def spots(power, taper=None, rate=0.01, spacing=8, excluded=6, candidates=200):
             ok = (dd >= max(spacing / 2, r + 3)) & (dd <= 2 * spacing) & (a + dy >= 0) & (a + dy < H) & (b + dx >= 0) & (b + dx < W)
             ring = P[(a + dy)[ok], (b + dx)[ok]]
             t0 = math.atan2((a - cy) * m / H, (b - cx) * m / W)
-            steps = np.arange((r + 3) / Q, min(max(48 / Q, 0.7), 1.2), 1 / Q)
-            arc = []
-            for off in (-1, 0, 1):
-                for sign in (1, -1):
-                    yy = np.floor(cy + (Q + off) * np.sin(t0 + sign * steps) * H / m + 0.5).astype(int)
-                    xx = np.floor(cx + (Q + off) * np.cos(t0 + sign * steps) * W / m + 0.5).astype(int)
-                    k2 = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
-                    arc.append(P[yy[k2], xx[k2]])
-            arc = np.concatenate(arc)
-            found = [(np.median(v), v.size) for v in (ring, arc) if v.size >= 8]
+            found = [(np.median(ring), ring.size)] if ring.size >= 8 else []
+            for tilt in TILTS:
+                steps = np.arange((r + 3) / Q, min(max(48 / Q, 0.7), 1.2) if tilt == 0 else ARC / Q, 1 / Q)
+                arc = []
+                for off in (-1, 0, 1):
+                    for sign in (1, -1):
+                        R = (Q + off) * (1 + tilt * sign * steps)
+                        yy = np.floor(cy + R * np.sin(t0 + sign * steps) * H / m + 0.5).astype(int)
+                        xx = np.floor(cx + R * np.cos(t0 + sign * steps) * W / m + 0.5).astype(int)
+                        k2 = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
+                        arc.append(P[yy[k2], xx[k2]])
+                arc = np.concatenate(arc)
+                if tilt == 0:
+                    round_ = arc
+                if arc.size >= 8:
+                    found.append((np.median(arc), arc.size))
+            arc = round_
             for sign in (1, -1):
                 u = L + sign * np.arange(r + 3, 2 * spacing + 1)
                 u = u[u >= 2]
@@ -298,6 +387,24 @@ def spots(power, taper=None, rate=0.01, spacing=8, excluded=6, candidates=200):
                 k2 = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
                 if k2.sum() >= 4:
                     found.append((np.median(P[yy[k2], xx[k2]]), min(ring.size, arc.size)))
+            # The streaks that a picture's unmatched edges leave along the axes: row by row beside the spot, and column by column.
+            for near, along in ((abs(a - cy), 1), (abs(b - cx), 0)):
+                if near > spacing:
+                    continue
+                total, number, whole = 0.0, 0, True
+                for j in range(-k, k + 1):
+                    share = sum((o[0] if along else o[1]) == j for o in disc)
+                    if not share:
+                        continue
+                    u = np.concatenate([np.arange(-2 * spacing, -k - 2), np.arange(k + 3, 2 * spacing + 1)])
+                    yy, xx = (np.full(u.size, a + j), b + u) if along else (a + u, np.full(u.size, b + j))
+                    k2 = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
+                    whole &= bool(k2.sum() >= 4)
+                    if whole:
+                        total += share * np.median(P[yy[k2], xx[k2]])
+                        number += int(k2.sum())
+                if whole:
+                    found.append((total / len(disc), number))
             if not found:
                 continue
             med, size = max(found)

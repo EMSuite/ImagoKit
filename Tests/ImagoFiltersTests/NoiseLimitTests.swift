@@ -25,11 +25,77 @@ import Testing
         return a
     }
 
-    /// Issue Electron-Microscopy-Studio#1375 and the walk of 28 December 2026: a fixed or an Otsu threshold gives thousands here.
-    @Test func noiseHoldsNoObjects() throws {
+    enum Noise: CaseIterable { case white, correlated, clipped, tenthOfACount, oneCount }
+
+    private func noise(_ kind: Noise, _ n: Int, seed: UInt64) throws -> [Float] {
+        let a = normal(n * n, seed: seed)
+        /// Counts of a Poisson law, by its distribution function.
+        func counts(_ mean: Double) -> [Float] {
+            a.map { v in
+                let u = 0.5 * erfc(-Double(v) / 2.0.squareRoot())
+                var k = 0, term = exp(-mean), sum = term
+                while sum < u && k < 60 { k += 1; term *= mean / Double(k); sum += term }
+                return Float(k)
+            }
+        }
+        return switch kind {
+        case .white: a
+        case .correlated: try SeparableFilters.gaussianFilter(a, rows: n, columns: n, sigma: (2, 2))
+        case .clipped: a.map { max($0, 0) }
+        case .tenthOfACount: counts(0.1)
+        case .oneCount: counts(1)
+        }
+    }
+
+    /// The stated rate, over 200 pictures of each kind: at 1 in 20, 10 are expected and more than 18 come by chance once in 200. The walk of
+    /// 28 December 2026: a fixed or an Otsu threshold gives thousands of objects in every one.
+    @Test(arguments: Noise.allCases) func noiseGivesObjectsNoOftenerThanTheRate(_ kind: Noise) throws {
         var pictures = 0
-        for seed in 1...20 as ClosedRange<UInt64> where try ObjectDetection.find(normal(128 * 128, seed: seed), rows: 128, columns: 128) != nil { pictures += 1 }
-        #expect(pictures <= 1, "one in a hundred expected")
+        for seed in 1...200 as ClosedRange<UInt64> {
+            let a = try noise(kind, 128, seed: seed)
+            if try ObjectDetection.find(a, rows: 128, columns: 128, settings: .init(falseAlarmRate: 0.05)) != nil { pictures += 1 }
+        }
+        #expect(pictures <= 18, "\(pictures) of 200")
+    }
+
+    /// A smoothing the caller gives holds the rate too, also one so coarse that the picture has few independent patches.
+    @Test(arguments: [1.0, 16, 40]) func aGivenSmoothingHoldsTheRate(_ sigma: Double) throws {
+        var pictures = 0
+        for seed in 1...200 as ClosedRange<UInt64> {
+            let a = normal(96 * 96, seed: seed)
+            if try ObjectDetection.find(a, rows: 96, columns: 96, settings: .init(smoothing: sigma, falseAlarmRate: 0.05)) != nil { pictures += 1 }
+        }
+        #expect(pictures <= 18, "\(pictures) of 200")
+    }
+
+    /// Few counts: the disc is found, in one piece, without crumbs beside it.
+    @Test func aDiscOfFewCountsIsOnePiece() throws {
+        let low = try noise(.tenthOfACount, 160, seed: 5), high = try noise(.oneCount, 160, seed: 6)
+        let a = (0..<160 * 160).map { (i: Int) -> Float in
+            let y = i / 160 - 80, x = i % 160 - 80
+            return y * y + x * x <= 576 ? high[i] : low[i]
+        }
+        let d = try #require(try ObjectDetection.find(a, rows: 160, columns: 160))
+        #expect(d.side == .brighter)
+        #expect(try ObjectDetection.separate(d.mask, rows: 160, columns: 160).count == 1)
+        #expect(abs(Double(d.mask.count { $0 }) - 1793) < 0.12 * 1793, "\(d.mask.count { $0 })")
+    }
+
+    /// Hot pixels are not particles, and do not hide the one there is.
+    @Test func hotPixelsAreNotObjects() throws {
+        var a = planted(128, noise: 17, 3) { r, c in (r - 60) * (r - 60) + (c - 70) * (c - 70) <= 400 }
+        for i in stride(from: 311, to: a.count, by: 499) { a[i] = 400 }
+        let d = try #require(try ObjectDetection.find(a, rows: 128, columns: 128))
+        #expect(try ObjectDetection.separate(d.mask, rows: 128, columns: 128).count == 1)
+        #expect(abs(Double(d.mask.count { $0 }) - 1257) < 0.1 * 1257, "\(d.mask.count { $0 })")
+        #expect(try ObjectDetection.find(a.map { $0 > 100 ? 0 : $0 }, rows: 128, columns: 128)?.smoothing == d.smoothing)
+    }
+
+    /// A large offset costs the noise no digits.
+    @Test func anOffsetChangesNothing() throws {
+        let a = planted(128, noise: 7, 3) { r, c in (r - 60) * (r - 60) + (c - 70) * (c - 70) <= 400 }.map { ($0 * 16).rounded() }
+        let d = try #require(try ObjectDetection.find(a, rows: 128, columns: 128))
+        #expect(try ObjectDetection.find(a.map { $0 + 1_000_000 }, rows: 128, columns: 128) == d)
     }
 
     @Test(arguments: [Float(3), -3]) func theSideAndTheDiscAreFound(_ height: Float) throws {
@@ -59,6 +125,39 @@ import Testing
         for l in 1...2 as ClosedRange<Int32> {
             let area = parts.labels.count { $0 == l }
             #expect(abs(area - 197) <= 20, "\(area)")
+        }
+    }
+
+    /// A particle five noise units high, 3 pixels from one of 20: found with it as one, and outlined by itself. Without the crumb rule the
+    /// second case falls into up to ten pieces.
+    @Test(arguments: [(Float(5), nil as Double?), (9, 8)]) func aWeakDiscCloseToAStrongOneIsNotLost(_ weak: Float, _ smoothing: Double?) throws {
+        for seed in 1...6 as ClosedRange<UInt64> {
+            var a = planted(128, noise: seed, 20) { r, c in (r - 64) * (r - 64) + (c - 45) * (c - 45) <= 64 }
+            for r in 0..<128 { for c in 0..<128 where (r - 64) * (r - 64) + (c - 65) * (c - 65) <= 64 { a[r * 128 + c] += weak } }
+            let d = try #require(try ObjectDetection.find(a, rows: 128, columns: 128, settings: .init(smoothing: smoothing)))
+            let parts = try ObjectDetection.separate(d.mask, rows: 128, columns: 128)
+            #expect(parts.count == 2, "seed \(seed)")
+            #expect(abs(parts.labels.count { $0 > 0 } - 394) <= 20, "\(parts.labels.count { $0 > 0 })")
+        }
+    }
+
+    /// A speck of a few pixels, far under what a smoothing of 16 can find, is not let in by the large disc beside it.
+    @Test func aSpeckBesideALargeDiscIsNotAnObject() throws {
+        var a = planted(160, noise: 23, 30) { r, c in (r - 80) * (r - 80) + (c - 60) * (c - 60) <= 225 }
+        for r in 79...81 { for c in 82...84 { a[r * 160 + c] += 10 } }
+        let d = try #require(try ObjectDetection.find(a, rows: 160, columns: 160, settings: .init(smoothing: 16)))
+        #expect(try ObjectDetection.separate(d.mask, rows: 160, columns: 160).count == 1)
+    }
+
+    /// A hole of 3 × 3 pixels is closed at a smoothing of 4 (a resolution element of 69 pixels); one of 149 pixels stays.
+    @Test func onlyHolesTheSmoothingResolvesStay() throws {
+        for (radius, stays) in [(1, false), (7, true)] {
+            let a = planted(128, noise: 19, 20) { r, c in
+                let far = (r - 64) * (r - 64) + (c - 64) * (c - 64)
+                return far <= 400 && (radius == 1 ? max(abs(r - 64), abs(c - 64)) > 1 : far > radius * radius)
+            }
+            let d = try #require(try ObjectDetection.find(a, rows: 128, columns: 128, settings: .init(smoothing: 4)))
+            #expect(d.mask[64 * 128 + 64] != stays)
         }
     }
 
@@ -103,6 +202,39 @@ import Testing
         let spots = try SpectrumSpots.find(power: p, rows: n, columns: n)
         #expect(spots.map(\.row) == [90] && spots.map(\.column) == [80])
         #expect(try #require(spots.first).falseAlarms < 0.01)
+    }
+
+    /// The rings of an amorphous film under a lens with astigmatism: ovals, not spots.
+    @Test(arguments: [1.0, 1.05, 1.1]) func ovalRingsHoldNoSpots(_ axes: Double) throws {
+        let n = 256
+        var pictures = 0
+        for seed in 1...10 as ClosedRange<UInt64> {
+            let a = normal(n * n, seed: seed), b = normal(n * n, seed: seed &+ 1000)
+            let p = (0..<n * n).map { (i: Int) -> Double in
+                let y = Double(i / n - n / 2) * axes / Double(n), x = Double(i % n - n / 2) / Double(n)
+                let wave = sin(Double.pi * 40 * (y * y + x * x) + 0.4)
+                return Double(a[i] * a[i] + b[i] * b[i]) / 2 * (wave * wave + 0.02)
+            }
+            if try !SpectrumSpots.find(power: p, rows: n, columns: n).isEmpty { pictures += 1 }
+        }
+        #expect(pictures <= 1, "\(pictures) of 10")
+    }
+
+    /// Uneven illumination without a window leaves streaks along the axes, |F| ~ 1 / k: not spots.
+    @Test func theStreaksOfUnevenIlluminationHoldNoSpots() throws {
+        let n = 128
+        var pictures = 0
+        for seed in 1...20 as ClosedRange<UInt64> {
+            let a = normal(n * n, seed: seed), b = normal(n * n, seed: seed &+ 1000)
+            let p = (0..<n * n).map { (i: Int) -> Double in
+                let y = Double(i / n - n / 2), x = Double(i % n - n / 2)
+                let streak = (y == 0 ? 3000 / max(abs(x), 1) : 0) + (x == 0 ? 2000 / max(abs(y), 1) : 0)
+                let re = Double(a[i]), im = Double(b[i]) + streak
+                return (re * re + im * im) / 2
+            }
+            if try !SpectrumSpots.find(power: p, rows: n, columns: n).isEmpty { pictures += 1 }
+        }
+        #expect(pictures <= 1, "\(pictures) of 20")
     }
 
     @Test func badCallsAreRefused() {

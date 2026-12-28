@@ -46,6 +46,10 @@ scenes = {
     "side-given": (picture(2 * disc(40, 40, 12) - 4 * disc(110, 110, 15) + g()), dict(side=1, sigma=2)),
     "noise": (picture(g()), {}),
     "noiseless": (picture(3 * disc(80, 80, 20)), {}),
+    "weak-beside-strong": (picture(20 * disc(80, 50, 8) + 6 * disc(80, 70, 8) + 6 * disc(80, 116, 8) + g(), 6, 60), {}),
+    "strong-and-weaker-merged": (picture(20 * disc(80, 60, 8) + 9 * disc(80, 80, 8) + g(), 6, 60), dict(sigma=8)),
+    "counts": ((rng.poisson(0.4 + 1.6 * disc(80, 80, 24))).astype(np.uint8), {}),
+    "hot-pixels": (np.where(rng.random((N, N)) < 0.002, 255, picture(2 * disc(80, 80, 18) + g())).astype(np.uint8), {}),
 }
 objects = []
 for name, (im, options) in scenes.items():
@@ -78,6 +82,8 @@ for name, im, taper in (
     ("small-particle", (wave(1.6, 0.13, 0.17) + wave(1.2, 0.2, -0.08)) * small + g(), None),
     ("film", film / film.std() + 0.3 * g(), None),
     ("noise", g(), None),
+    ("ramp", g() + 0.03 * x + 0.02 * y + 0.0004 * x * y, None),
+    ("astigmatic-film", np.fft.ifft2(np.fft.fft2(g()) * np.sin(np.pi * 16 * ((1.1 * np.fft.fftfreq(N)[:, None]) ** 2 + np.fft.fftfreq(N)[None] ** 2) + 0.4)).real, None),
     ("tapered", wave(0.35, 0.11, 0.21) + g(), han),
     ("wide", (wave(0.3, 0.11, 0.21) + g())[:96], None),
 ):
@@ -91,6 +97,7 @@ for name, im, taper in (
                         spots=[dict(row=a, column=b, radius=r, ratio=q, falseAlarms=p) for p, a, b, r, q in s]))
 
 laws = [dict(x=v, d1=a, d2=b, tail=float(stats.f.sf(v, a, b))) for v in (0.3, 1.0, 3.0, 12.0, 40.0) for a in (2, 10.5, 58) for b in (30.7, 260, 1500)]
-heights = [dict(rate=r, area=a, squaredWidth=w, height=float(ref.limit(r, a, w))) for r in (0.0004, 0.01, 1.0) for a in (4096, 1e6, 1.6e7) for w in (1.0, 22.2, 5680.0)]
-OUT.write_text(json.dumps(dict(objects=objects, shapes=shapes, spectra=spectra, fLaw=laws, heights=heights), separators=(",", ":")) + "\n")
+measured = [dict(rate=r, area=a, squaredWidth=w, height=min(float(ref.limit(r, a, w)), 1e300)) for r in (0.0004, 0.01, 1.0) for a in (4096, 1e6, 1.6e7) for w in (1.0, 22.2, 5680.0)]
+heights = [dict(rate=r, area=a, squaredWidth=w, height=float(ref.limit(r, a, w, False))) for r in (0.0004, 0.01, 1.0) for a in (4096, 1e6, 1.6e7) for w in (1.0, 22.2, 5680.0)]
+OUT.write_text(json.dumps(dict(objects=objects, shapes=shapes, spectra=spectra, fLaw=laws, heights=heights, measuredHeights=measured), separators=(",", ":")) + "\n")
 print(OUT, OUT.stat().st_size)

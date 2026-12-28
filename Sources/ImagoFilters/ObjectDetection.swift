@@ -6,11 +6,13 @@
 //  in two, so a picture of noise gives thousands of objects; here a picture without objects gives none.
 //
 //  METHOD, for each side (brighter, darker) and each smoothing of a ladder (Gaussian sigma 1, 2, 4 ... 32 pixels):
-//    1. Background level and noise from the picture: a normal law cut at one sigma on both sides, by its first two moments, so
-//       neither the objects nor others on the opposite side move it.
-//    2. The limit: the height that `falseAlarmRate` maxima of a smooth Gaussian field of this size and correlation are expected to pass
-//       (Worsley, Evans, Marrett and Neelin 1992, J. Cereb. Blood Flow Metab. 12, 900; Friston et al. 1994, Hum. Brain Mapp. 1, 210).
-//       The rate is shared among all sides, smoothings and background scales tried, so it holds for the picture as a whole.
+//    1. Background level and noise from the picture: a normal law cut at 1.5 sigma on both sides, by its first two moments, so
+//       objects over a small part of the picture hardly move it.
+//    2. The limit: the height that `falseAlarmRate` maxima of a smooth field of this size and correlation are expected to pass, the
+//       noise being measured on the same field (the t field of Worsley, Evans, Marrett and Neelin 1992, J. Cereb. Blood Flow Metab. 12,
+//       900, and Worsley 1994, Adv. Appl. Probab. 26, 13). A skewed noise (few counts, a clipped black level) raises it by Cornish and
+//       Fisher's first term, the skewness being read on the side away from the objects. The rate is shared among all sides, smoothings
+//       and background scales tried, so it holds for the picture as a whole.
 //    3. Objects reach the limit somewhere and extend to half their contrast (hysteresis); one smaller than the smoothing's own
 //       resolution element is dropped.
 //    The side and the smoothing whose outlines are sharpest against the noise win: the mean gradient on the outline over the
@@ -20,11 +22,13 @@
 //       and its area is then too large (a disc of radius 4 pixels at a height of one noise standard deviation: twice).
 //  An uneven background is a choice of the caller (`unevenBackground`), as in ImageJ and ParticleSpy: then each picture is first
 //  levelled by the median of its surroundings, at the scale that gives the sharpest outlines. Objects wider than about twice that
-//  scale (a sixteenth of the picture's shorter side at most) are then taken for background.
+//  scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background.
 //
-//  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. A picture with
-//  objects over most of its area has no background to measure. No Python package has this method whole: tools/noise-limits/reference.py
-//  is a second writing of it on SciPy, and the pins compare the two.
+//  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Objects raise the
+//  noise read: discs two noise units high by about a tenth at 20 % of the area and by a third or more from 30 % on, and a picture they
+//  mostly cover has no background to measure. A picture without any noise (a simulation) has no such limit and gives nil: threshold it.
+//  Counting pictures of few electrons are smoothed over at least 50 counts. No Python package has this method whole:
+//  tools/noise-limits/reference.py is a second writing of it on SciPy, and the pins compare the two.
 //
 
 import Foundation
@@ -41,7 +45,8 @@ public nonisolated enum ObjectDetection {
     public struct Settings: Sendable, Equatable {
         /// nil tries both sides.
         public var side: Side?
-        /// Gaussian sigma in pixels; nil tries `ObjectDetection.smoothings`.
+        /// Gaussian sigma in pixels; nil tries `ObjectDetection.smoothings`. One too fine for the picture's counts or too coarse for
+        /// its size finds nothing.
         public var smoothing: Double?
         /// Level the picture first.
         public var unevenBackground: Bool
@@ -71,19 +76,31 @@ public nonisolated enum ObjectDetection {
         public let contrast: Double
         /// The outlines' sharpness against the noise, the score the choices were ranked by.
         public let sharpness: Double
+
+        public init(mask: [Bool], side: Side, smoothing: Double, backgroundScale: Double?, noise: Double, limit: Double,
+                    contrast: Double, sharpness: Double) {
+            self.mask = mask; self.side = side; self.smoothing = smoothing; self.backgroundScale = backgroundScale
+            self.noise = noise; self.limit = limit; self.contrast = contrast; self.sharpness = sharpness
+        }
     }
 
     /// The smoothings tried, in pixels. Those above a twentieth of the picture's shorter side are left out.
     public static let smoothings: [Double] = [1, 2, 4, 8, 16, 32]
 
-    /// The objects of a picture (row-major `rows` × `columns`), or nil when nothing stands above its noise.
+    /// The objects of a picture (row-major `rows` × `columns`), or nil when nothing stands above its noise. Seconds of work on a large
+    /// picture, on every core: call it off the main actor. A cancelled task stops it.
     public static func find(_ pixels: [Float], rows: Int, columns: Int, settings: Settings = Settings()) throws -> Detection? {
         guard rows > 0, columns > 0, pixels.count == ImagoSize.area(rows, columns) else { throw FilterError.shape }
         guard pixels.allSatisfy(\.isFinite) else { throw FilterError.parameter("pixel that is not finite") }
         guard settings.falseAlarmRate > 0, settings.falseAlarmRate <= 1 else { throw FilterError.parameter("falseAlarmRate") }
         if let s = settings.smoothing, !(s.isFinite && s > 0 && s <= 1024) { throw FilterError.parameter("smoothing") }
         guard rows > 1, columns > 1 else { return nil }
-        let clean = despiked(pixels, rows, columns)
+        // From the middle value, so a large offset does not cost the noise its last digits.
+        let middle = median(thinned(pixels))
+        let clean = despiked(pixels.map { Float(Double($0) - middle) }, rows, columns)
+        // Counts too few, or rounding too coarse, for a normal law: smooth over at least 50 pixels that differ from the most common one.
+        let common = Float(median(clean)), apart = Double(clean.count { $0 != common }) / Double(clean.count)
+        let least = apart > 0 && apart < 0.6 ? (50 / (4 * Double.pi * apart)).squareRoot() : 0
         let shorter = min(rows, columns)
         var scales: [Int?] = [nil]
         if settings.unevenBackground {
@@ -92,16 +109,23 @@ public nonisolated enum ObjectDetection {
             scales = ladder.isEmpty ? [16] : ladder
         }
         var tries: [(sigma: Double, scale: Int?)] = []
-        for sigma in settings.smoothing.map({ [$0] }) ?? smoothings {
+        for sigma in settings.smoothing.map({ [$0] }) ?? smoothings where sigma >= least {
             for scale in scales where settings.smoothing != nil || sigma == 1
                 || (sigma <= Double(shorter) / 20 && scale.map({ sigma <= Double($0) / 4 }) ?? true) {
                 tries.append((sigma, scale))
             }
         }
+        guard !tries.isEmpty else { return nil }
         let sides = settings.side.map { [$0] } ?? [.brighter, .darker]
         let rate = settings.falseAlarmRate / Double(tries.count * sides.count)
         var grounds: [Int: [Float]] = [:]
         for case let scale? in scales { grounds[scale] = try background(clean, rows, columns, scale: scale) }
+        // The noise's skewness at the finest smoothing, where most of it is left to read.
+        let finest = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (1, 1))
+        var skews: [[Double]] = []
+        for scale in scales {
+            skews.append(sides.map { heights(finest, rows, columns, side: $0, ground: scale.flatMap { grounds[$0] }).1.skewness })
+        }
         var best: Detection?
         var done = 0
         while done < tries.count {
@@ -111,16 +135,27 @@ public nonisolated enum ObjectDetection {
             done += group.count
             let s = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (sigma, sigma))
             let growth = (rows: edgeFactor(rows, sigma), columns: edgeFactor(columns, sigma))
-            // The sides and the backgrounds of one smoothing, on every core.
-            let jobs = group.flatMap { t in sides.map { (side: $0, scale: t.scale, ground: t.scale.flatMap { grounds[$0] }) } }
-            for d in try inParallel(jobs.count, { i in
-                try attempt(s, rows, columns, side: jobs[i].side, sigma: sigma, scale: jobs[i].scale, ground: jobs[i].ground, rate: rate, growth: growth)
-            }) {
-                if let d, d.sharpness > best?.sharpness ?? -.infinity { best = d }
+            var jobs: [(side: Side, scale: Int?, ground: [Float]?, skewness: Double)] = []
+            for t in group {
+                for (k, side) in sides.enumerated() {
+                    let at = scales.firstIndex(of: t.scale) ?? 0
+                    jobs.append((side, t.scale, t.scale.flatMap { grounds[$0] }, skews[at][k]))
+                }
+            }
+            // The sides and the backgrounds of one smoothing side by side, four at most: each needs its own copies of the picture.
+            for start in stride(from: 0, to: jobs.count, by: 4) {
+                try Task.checkCancellation()
+                let some = Array(jobs[start..<min(start + 4, jobs.count)])
+                for d in try inParallel(some.count, { i in
+                    try attempt(s, rows, columns, side: some[i].side, sigma: sigma, scale: some[i].scale, ground: some[i].ground,
+                                rate: rate, growth: growth, fineSkewness: some[i].skewness)
+                }) {
+                    if let d, d.sharpness > best?.sharpness ?? -.infinity { best = d }
+                }
             }
         }
         guard let best else { return nil }
-        let outline = try redrawn(clean, rows, columns, best, ground: best.backgroundScale.flatMap { grounds[Int($0)] })
+        let outline = try redrawn(clean, rows, columns, best, ground: best.backgroundScale.flatMap { grounds[Int($0)] }, least: least)
         // Holes no larger than the resolution element are noise in the object, not holes.
         let filled = try BinaryMorphology.removeSmallHoles(outline, width: columns, height: rows, maxSize: Int(element(best.smoothing)))
         return Detection(mask: filled, side: best.side, smoothing: best.smoothing,
@@ -198,9 +233,17 @@ public nonisolated enum ObjectDetection {
     // MARK: One side, one smoothing, one background
 
     private static func attempt(_ s: [Float], _ rows: Int, _ columns: Int, side: Side, sigma: Double, scale: Int?,
-                                ground: [Float]?, rate: Double, growth: (rows: [Double], columns: [Double])) throws -> Detection? {
+                                ground: [Float]?, rate: Double, growth: (rows: [Double], columns: [Double]),
+                                fineSkewness: Double) throws -> Detection? {
         let (e, n) = heights(s, rows, columns, side: side, ground: ground)
-        let high = NoiseLimit.height(rate: rate, area: Double(rows * columns), squaredWidth: n.squaredWidth) * n.deviation
+        guard n.deviation > 0 else { return nil }
+        let area = Double(rows * columns)
+        // The skewness read here less two standard errors, or the finest smoothing's carried on: white noise loses it as 1 / sigma.
+        let error = 11 / (NoiseLimit.freedom(area: area, squaredWidth: n.squaredWidth) / 0.45).squareRoot()
+        let skewness = max(0, n.skewness - error, fineSkewness / sigma)
+        let z = NoiseLimit.measuredHeight(rate: rate, area: area, squaredWidth: n.squaredWidth)
+        guard z.isFinite else { return nil }
+        let high = (z + skewness * (z * z - 1) / 6) * n.deviation
         var seeds: [Float] = []
         for r in 0..<rows {
             for c in 0..<columns where Double(e[r * columns + c]) > high * growth.rows[r] * growth.columns[c] { seeds.append(e[r * columns + c]) }
@@ -231,7 +274,7 @@ public nonisolated enum ObjectDetection {
 
     /// The picture as heights above its background towards `side`, and the background's level and noise.
     private static func heights(_ s: [Float], _ rows: Int, _ columns: Int, side: Side, ground: [Float]?)
-        -> ([Float], (level: Double, deviation: Double, squaredWidth: Double)) {
+        -> ([Float], Noise) {
         let sign = Float(side.rawValue)
         var e: [Float]
         if let ground {
@@ -249,7 +292,8 @@ public nonisolated enum ObjectDetection {
 
     private static let outlineSmoothings: [Double] = [0.5, 0.7, 1, 1.4, 2, 2.8, 4, 5.7, 8, 11.3, 16, 22.6]
 
-    private static func redrawn(_ clean: [Float], _ rows: Int, _ columns: Int, _ best: Detection, ground: [Float]?) throws -> [Bool] {
+    private static func redrawn(_ clean: [Float], _ rows: Int, _ columns: Int, _ best: Detection, ground: [Float]?,
+                                least: Double) throws -> [Bool] {
         let found = try Segmentation.label(best.mask, width: columns, height: rows, connectivity: .eight)
         guard best.mask.contains(false) else { return best.mask }
         // The object each pixel near one belongs to; 0 elsewhere.
@@ -261,7 +305,7 @@ public nonisolated enum ObjectDetection {
         var out = [Bool](repeating: false, count: owner.count)
         var waiting = [Bool](repeating: true, count: found.count + 1)
         waiting[0] = false
-        for sigma in outlineSmoothings where sigma < best.smoothing && waiting.contains(true) {
+        for sigma in outlineSmoothings where sigma >= least && sigma < best.smoothing && waiting.contains(true) {
             try Task.checkCancellation()
             let s = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (sigma, sigma))
             let (e, n) = heights(s, rows, columns, side: best.side, ground: ground)
@@ -280,22 +324,72 @@ public nonisolated enum ObjectDetection {
                 if pass == 0 { inside = try core(zip(owner, above).map { $1 ? $0 : 0 }, found.count, rows, columns) }
             }
             guard ready.contains(true) else { continue }
-            // Only what holds a pixel of the objects found, is larger than this smoothing's own resolution element and rises three
-            // times the noise above the outline's height: the rest are crumbs of objects too weak for this smoothing.
-            let pieces = try Segmentation.label(above, width: columns, height: rows, connectivity: .eight)
-            var size = [Int](repeating: 0, count: pieces.count + 1)
-            var held = [Bool](repeating: false, count: pieces.count + 1), clear = held
-            for (i, l) in pieces.labels.enumerated() where l > 0 {
-                size[Int(l)] += 1
-                if best.mask[i] { held[Int(l)] = true }
-                if Double(e[i]) > half[Int(owner[i])] + 3 * n.deviation { clear[Int(l)] = true }
-            }
-            for (i, l) in pieces.labels.enumerated() where l > 0 {
-                if held[Int(l)], clear[Int(l)], Double(size[Int(l)]) > element(sigma) { out[i] = true; waiting[Int(owner[i])] = false }
-            }
+            let (pieces, stands) = try standing(above, e, level: owner.map { half[Int($0)] }, noise: n.deviation, sigma, rows, columns)
+            var held = [Bool](repeating: false, count: pieces.count + 1)
+            for (i, l) in pieces.labels.enumerated() where best.mask[i] { held[Int(l)] = true }
+            for (i, l) in pieces.labels.enumerated() where stands[Int(l)] && held[Int(l)] { out[i] = true; waiting[Int(owner[i])] = false }
         }
         for (i, o) in found.labels.enumerated() where waiting[Int(o)] { out[i] = true }
+        try addWeaker(clean, rows, columns, best, ground: ground, least: least, to: &out)
         return out
+    }
+
+    /// Adds what the outlines left over: a weaker object beside a stronger one, found with it as one. It stands alone above three times
+    /// the noise at some smoothing (the stronger one's soft edge hangs together with it), and the smoothing that found both would have
+    /// found it without the other. A weaker one in contact with one more than twice as high stays that one's edge.
+    private static func addWeaker(_ clean: [Float], _ rows: Int, _ columns: Int, _ best: Detection, ground: [Float]?, least: Double,
+                                  to out: inout [Bool]) throws {
+        /// Whether the smoothing that found the objects would have found these heights alone.
+        func alsoFound(_ e: [Float], where kept: (Int) -> Bool) throws -> [Bool] {
+            try SeparableFilters.gaussianFilter(e.indices.map { kept($0) ? e[$0] : 0 }, rows: rows, columns: columns,
+                                                sigma: (best.smoothing, best.smoothing)).map { Double($0) > best.limit }
+        }
+        var first = true
+        for sigma in outlineSmoothings where sigma >= least && sigma < best.smoothing {
+            try Task.checkCancellation()
+            let s = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (sigma, sigma))
+            let (e, n) = heights(s, rows, columns, side: best.side, ground: ground)
+            // Mostly nothing but soft edges is left over, and all of it together would not have been found.
+            if first, try !alsoFound(e, where: { best.mask[$0] && !out[$0] }).contains(true) { return }
+            first = false
+            var added = true
+            while added {
+                added = false
+                let above = out.indices.map { out[$0] || (best.mask[$0] && Double(e[$0]) > 3 * n.deviation) }
+                let pieces = try Segmentation.label(above, width: columns, height: rows, connectivity: .eight)
+                var alone = [Bool](repeating: true, count: pieces.count + 1)
+                alone[0] = false
+                for (i, l) in pieces.labels.enumerated() where out[i] { alone[Int(l)] = false }
+                guard alone.contains(true) else { break }
+                let left = pieces.labels.map { alone[Int($0)] ? $0 : 0 }
+                var values = [[Float]](repeating: [], count: pieces.count + 1)
+                for (i, o) in try core(left, pieces.count, rows, columns).enumerated() where o > 0 { values[Int(o)].append(e[i]) }
+                let half = values.map { v -> Double in
+                    let height = v.isEmpty ? 0 : median(v)
+                    return height > 0 && height >= 6 * n.deviation ? height / 2 : .infinity
+                }
+                let new = left.indices.map { left[$0] > 0 && Double(e[$0]) > half[Int(left[$0])] }
+                let (found, keep) = try standing(new, e, level: left.map { half[Int($0)] }, noise: n.deviation, sigma, rows, columns)
+                guard keep.contains(true) else { break }
+                let own = try alsoFound(e, where: { keep[Int(found.labels[$0])] })
+                var foundToo = [Bool](repeating: false, count: found.count + 1)
+                for (i, l) in found.labels.enumerated() where keep[Int(l)] && own[i] { foundToo[Int(l)] = true }
+                for (i, l) in found.labels.enumerated() where foundToo[Int(l)] { out[i] = true; added = true }
+            }
+        }
+    }
+
+    /// The pieces of an outline, and which of them stand: larger than the smoothing's own resolution element, and with an inside that
+    /// rises three times the noise above the outline's level. The rest are crumbs of objects too weak for it.
+    private static func standing(_ mask: [Bool], _ e: [Float], level: [Double], noise: Double, _ sigma: Double, _ rows: Int,
+                                 _ columns: Int) throws -> (Segmentation.LabelImage, [Bool]) {
+        let pieces = try Segmentation.label(mask, width: columns, height: rows, connectivity: .eight)
+        var size = [Int](repeating: 0, count: pieces.count + 1), rises = [[Float]](repeating: [], count: pieces.count + 1)
+        for l in pieces.labels where l > 0 { size[Int(l)] += 1 }
+        for (i, l) in try core(pieces.labels, pieces.count, rows, columns).enumerated() where l > 0 {
+            rises[Int(l)].append(Float(Double(e[i]) - level[i]))
+        }
+        return (pieces, zip(size, rises).map { Double($0) > element(sigma) && !$1.isEmpty && median($1) > 3 * noise })
     }
 
     /// The labels of the pixels at least half as deep inside their object as its deepest one, 0 elsewhere: inside the object even when
@@ -335,8 +429,19 @@ public nonisolated enum ObjectDetection {
 
     // MARK: Level and noise
 
-    /// The variance of a standard normal law cut at one sigma on both sides: 1 - 2φ(1) / (2Φ(1) - 1).
-    private static let cutVariance = 1 - 2 * exp(-0.5) / (2 * Double.pi).squareRoot() / erf(0.5.squareRoot())
+    /// The background of a field of heights.
+    private struct Noise {
+        var level = 0.0, deviation = 0.0
+        /// The squared full width at half maximum of its correlation, in pixels.
+        var squaredWidth = 1.0
+        /// Towards the objects, read from the other side, where they are not.
+        var skewness = 0.0
+    }
+
+    /// Where the normal law is cut, in sigma, how much of it lies inside, and the variance of that part.
+    private static let cut = 1.5
+    private static let cutShare = erf(cut / 2.0.squareRoot())
+    private static let cutVariance = 1 - 2 * cut * exp(-cut * cut / 2) / (2 * Double.pi).squareRoot() / cutShare
 
     /// At most 2^18 values, evenly taken: enough for a level, and the cost of a large picture stays bounded.
     private static func thinned(_ x: [Float]) -> [Float] {
@@ -353,7 +458,7 @@ public nonisolated enum ObjectDetection {
         return n % 2 == 1 ? Double(s[n / 2]) : Double((s[n / 2 - 1] + s[n / 2]) / 2)
     }
 
-    private static func noise(_ e: [Float], _ rows: Int, _ columns: Int) -> (level: Double, deviation: Double, squaredWidth: Double) {
+    private static func noise(_ e: [Float], _ rows: Int, _ columns: Int) -> Noise {
         // Sorted once, with running sums: each pass is then two searches.
         let x = thinned(e).sorted(), origin = median(sorted: x)
         var first = [0.0], second = [0.0]
@@ -373,12 +478,8 @@ public nonisolated enum ObjectDetection {
         }
         var m = origin
         var s = 1.4826 * median(x.map { Float(abs(Double($0) - origin)) })
-        if s == 0 {
-            let mean = first[x.count] / Double(x.count)
-            s = max(second[x.count] / Double(x.count) - mean * mean, 0).squareRoot()
-        }
         for _ in 0..<200 {
-            let from = place(m - s, above: true), to = place(m + s, above: false), n = Double(to - from)
+            let from = place(m - cut * s, above: true), to = place(m + cut * s, above: false), n = Double(to - from)
             guard n >= 16 else { break }
             let mean = (first[to] - first[from]) / n, variance = (second[to] - second[from]) / n - mean * mean
             let m1 = origin + mean, s1 = (max(variance, 0) / cutVariance).squareRoot()
@@ -386,7 +487,11 @@ public nonisolated enum ObjectDetection {
             m = m1; s = s1
             if done || s == 0 { break }
         }
-        guard s > 0 else { return (m, 0, 1) }
+        guard s > 0 else { return Noise(level: m) }
+        // Two sigma below, were the law normal.
+        let ground = Double(place(m + cut * s, above: false) - place(m - cut * s, above: true)) / cutShare
+        let low = Double(x[min(x.count - 1, Int(0.02275 * ground))])
+        var out = Noise(level: m, deviation: s, skewness: 2 * (2 - (m - low) / s))
         var gy = 0.0, gx = 0.0, n = 0
         for r in 0..<(rows - 1) {
             for c in 0..<(columns - 1) where Double(e[r * columns + c]) - m < s {
@@ -395,8 +500,8 @@ public nonisolated enum ObjectDetection {
                 gy += y * y; gx += x * x; n += 1
             }
         }
-        guard n > 0, gy > 0, gx > 0 else { return (m, s, 1) }
-        return (m, s, max(4 * log(2) * s * s / ((gy / Double(n)) * (gx / Double(n))).squareRoot(), 1))
+        if n > 0, gy > 0, gx > 0 { out.squaredWidth = max(4 * log(2) * s * s / ((gy / Double(n)) * (gx / Double(n))).squareRoot(), 1) }
+        return out
     }
 
     /// How much larger smoothed white noise is near a line's ends, where the mirrored samples repeat.
@@ -514,10 +619,30 @@ nonisolated enum NoiseLimit {
     /// correlation's full width at half maximum squared being `squaredWidth` (the two-dimensional term of Worsley 1992). At least 1,
     /// below which the formula does not hold.
     static func height(rate: Double, area: Double, squaredWidth: Double) -> Double {
-        let scale = area / squaredWidth * 4 * log(2) * pow(2 * .pi, -1.5)
-        func excess(_ z: Double) -> Double { scale * z * exp(-z * z / 2) - rate }
+        solve { z in log(term(area, squaredWidth) * z) - z * z / 2 - log(rate) }
+    }
+
+    /// The same for a noise that was itself measured on the field: in measured standard deviations, by the t field's density. Infinite
+    /// where the field is too small to measure it.
+    static func measuredHeight(rate: Double, area: Double, squaredWidth: Double) -> Double {
+        let v = freedom(area: area, squaredWidth: squaredWidth)
+        guard v >= 3 else { return .infinity }
+        guard v < 1e6 else { return height(rate: rate, area: area, squaredWidth: squaredWidth) }
+        let scale = term(area, squaredWidth) * exp(lgamma((v + 1) / 2) - lgamma(v / 2)) / (v / 2).squareRoot()
+        return solve { z in log(scale * z) - (v - 1) / 2 * log1p(z * z / v) - log(rate) }
+    }
+
+    /// The degrees of freedom of the noise measured on a smooth field: its independent patches (0.8825 a squared width for a Gaussian
+    /// correlation), times the 0.45 that the law cut at 1.5 sigma keeps of them (measured on fields of noise).
+    static func freedom(area: Double, squaredWidth: Double) -> Double { 0.45 * 0.8825 * area / squaredWidth }
+
+    private static func term(_ area: Double, _ squaredWidth: Double) -> Double { area / squaredWidth * 4 * log(2) * pow(2 * .pi, -1.5) }
+
+    /// Where a falling `excess` passes zero, from 1 on; infinite when it does not by 1000.
+    private static func solve(_ excess: (Double) -> Double) -> Double {
         guard excess(1) > 0 else { return 1 }
-        var low = 1.0, high = 40.0
+        guard excess(1000) < 0 else { return .infinity }
+        var low = 1.0, high = 1000.0
         for _ in 0..<80 {
             let mid = (low + high) / 2
             if excess(mid) > 0 { low = mid } else { high = mid }
