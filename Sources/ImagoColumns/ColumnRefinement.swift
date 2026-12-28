@@ -134,11 +134,12 @@ public nonisolated enum ColumnRefinement {
                             return nearest * fraction
                         }
                     }
-                    // No columns back: a circle or the group is too large.
-                    return radii.allSatisfy { $0 <= largestRadius } ? body(own, radii, solver) : []
+                    // Nothing back: the circle, which is the first column's, is too wide. No columns back: the group is too large.
+                    return radii[0] <= largestRadius ? body(own, radii, solver) : nil
                 }
                 for (g, result) in zip(chunk, done) {
-                    if result.isEmpty { throw groups[g].count > 1 ? ColumnError.groupTooLarge(g) : .circleTooLarge(groups[g][0]) }
+                    guard let result else { throw ColumnError.circleTooLarge(groups[g][0]) }
+                    if result.isEmpty { throw ColumnError.groupTooLarge(g) }
                     for (i, column) in zip(groups[g], result) { after[i] = column }
                 }
             }
@@ -147,13 +148,13 @@ public nonisolated enum ColumnRefinement {
     }
 
     private static func inParallel(_ groups: [Int],
-                                   _ body: @Sendable (Int, LevenbergMarquardt) -> [AtomColumn]) -> [[AtomColumn]] {
+                                   _ body: @Sendable (Int, LevenbergMarquardt) -> [AtomColumn]?) -> [[AtomColumn]?] {
         let workers = min(ProcessInfo.processInfo.activeProcessorCount, (groups.count + 7) / 8)
         guard workers > 1 else {
             let solver = LevenbergMarquardt()
             return groups.map { body($0, solver) }
         }
-        var out = [[AtomColumn]](repeating: [], count: groups.count)
+        var out = [[AtomColumn]?](repeating: nil, count: groups.count)
         out.withUnsafeMutableBufferPointer { buffer in
             // Each index is written by one worker only, and concurrentPerform returns when every worker has.
             nonisolated(unsafe) let slots = buffer

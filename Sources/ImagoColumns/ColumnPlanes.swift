@@ -18,7 +18,8 @@ public nonisolated struct ColumnDirection: Sendable, Equatable {
     /// The step from a column to the next in its plane, in pixels: the mean over the image, rounded to 0.01.
     public let vector: ColumnPosition
     /// The planes in order across the direction, each as indices into the columns, in the order of the step. A plane has at least two columns.
-    /// Along a long step, to columns as far away as the search reaches, planes can share columns, as Atomap's do.
+    /// Along a long step, to columns about as far away as the search reaches, planes can be broken into pieces and share columns, as Atomap's do:
+    /// measure along the first, shortest directions.
     public let planes: [[Int]]
 
     /// The step's length in pixels.
@@ -40,7 +41,8 @@ public nonisolated struct ColumnDirection: Sendable, Equatable {
 public nonisolated enum ColumnPlanes {
     /// The repeat directions, shortest step first. `tolerance` is how far a column may lie from where the step leads, as a fraction of half the
     /// nearest-neighbour distance (Atomap's `atom_plane_tolerance`); `neighbours` is how many near columns are looked at for the next one
-    /// (Atomap's 15 counts the column itself, so 14 here).
+    /// (Atomap's 15 counts the column itself, so 14 here); columns equally far count all or not at all. A step to columns that are only
+    /// sometimes among them, on a nearly square lattice for example, gives broken planes; more neighbours mend them.
     public static func directions(of columns: [AtomColumn], tolerance: Double = 0.5, neighbours: Int = 14) throws -> [ColumnDirection] {
         guard tolerance.isFinite, tolerance > 0, tolerance <= 1 else { throw ColumnError.parameter("tolerance") }
         guard neighbours >= 1 else { throw ColumnError.parameter("neighbours") }

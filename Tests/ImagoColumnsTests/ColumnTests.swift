@@ -224,6 +224,8 @@ private func lattice(_ rows: Int, _ columns: Int, step: Double = 20, sigma: Doub
         #expect(throws: ColumnError.invalidColumn(0)) { try ColumnModel.image(of: [AtomColumn(x: 1, y: 1, sigmaX: 0)], width: 5, height: 5) }
         #expect(throws: ColumnError.invalidColumn(0)) { try ColumnModel.image(of: [AtomColumn(x: 1, y: 1, sigmaX: 1e-200)], width: 5, height: 5) }
         #expect(throws: ColumnError.parameter("size")) { try ColumnModel.image(of: columns, width: .max, height: 2) }
+        #expect(throws: ColumnError.parameter("size")) { try ColumnModel.image(of: columns, width: 1 << 61, height: 1) }
+        #expect(throws: ColumnError.invalidColumn(0)) { try ColumnModel.image(of: [AtomColumn(x: 1, y: 1, volume: 1e40)], width: 5, height: 5) }
         let far = [AtomColumn(x: 0, y: 0), AtomColumn(x: 1e200, y: 1e200), AtomColumn(x: 3, y: 5)]
         #expect(throws: ColumnError.invalidColumn(1)) { try ColumnPlanes.directions(of: far) }
         #expect(throws: ColumnError.noLattice) { try ColumnPlanes.directions(of: [AtomColumn](repeating: columns[0], count: 40)) }
@@ -234,6 +236,9 @@ private func lattice(_ rows: Int, _ columns: Int, step: Double = 20, sigma: Doub
         let corners = [AtomColumn(x: 10, y: 10), AtomColumn(x: 990, y: 990)]
         #expect(throws: ColumnError.groupTooLarge(0)) {
             try ColumnRefinement.gaussian(corners, groups: [[0, 1]], neighbours: ColumnNeighbours(of: corners), in: wide, mask: .radius(5))
+        }
+        #expect(throws: ColumnError.circleTooLarge(1)) {
+            try ColumnRefinement.gaussian(corners, groups: [[1, 0]], neighbours: ColumnNeighbours(of: corners), in: wide)
         }
         #expect(throws: ColumnError.parameter("reach")) { try ColumnModel.image(of: columns, width: 5, height: 5, reach: .infinity) }
         #expect(throws: ColumnError.parameter("tolerance")) { try ColumnPlanes.directions(of: columns, tolerance: 0) }

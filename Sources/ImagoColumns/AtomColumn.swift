@@ -75,7 +75,8 @@ public nonisolated enum ColumnError: Error, Equatable, Sendable {
     case nonPositivePixel
     /// A parameter is out of range; the text names it.
     case parameter(String)
-    /// A column's position is not a number or beyond 1e9 pixels, or a width is not a positive number; the value is its index.
+    /// A column's position is not a number or beyond 1e9 pixels, or a width is not a positive number, or its
+    /// Gaussian is higher than a pixel can hold; the value is its index.
     case invalidColumn(Int)
     /// The mask is a fraction of the distance to the next column, and this column (its index) has none.
     case noNeighbour(Int)
