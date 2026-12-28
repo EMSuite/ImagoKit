@@ -444,7 +444,9 @@ if let down = directions.first(where: { abs($0.vector.x) < 0.1 }), let across = 
     check(abs(down.length - 14) < 0.02 && down.planes.count == 7, "public atomic planes: 7 planes with a step of 14, got \(down.planes.count), \(down.length)")
     let unstrained = try ColumnStrain.Reference(a: ColumnPosition(x: across.vector.x > 0 ? 16 : -16, y: 0), b: ColumnPosition(x: 0, y: down.vector.y > 0 ? 14 : -14))
     let strains = try ColumnStrain.values(columns, a: across, b: down, reference: unstrained)
-    check(strains.count == 42 && strains.allSatisfy { abs($0.strainCC - 0.01) < 1e-4 && abs($0.strainRR) < 1e-4 }, "public strain from the columns: 1 % along x, none along y")
+    let along = strains.map { abs($0.strainCC - 0.01) }.max() ?? .nan, across0 = strains.map { abs($0.strainRR) }.max() ?? .nan
+    // 1e-5: measured against the strained lattice, as GPA does, the strain along x would be 0.0099.
+    check(strains.count == 42 && along < 1e-5 && across0 < 1e-5, "public strain from the columns: 1 % along x, none along y (off by \(along) and \(across0))")
 } else {
     check(false, "public atomic planes: the two steps of the lattice are found")
 }
