@@ -214,6 +214,7 @@ as its introduction tutorial runs it. Rows are not in the totals at the top, whi
 | Function or option group | State | Kit symbol | Counterpart tolerance (source) | Priority | Notes |
 |---|---|---|---|---|---|
 | `get_atom_positions` (`separation`, `threshold_rel`, `subtract_background`), `get_feature_separation` | present (next minor) | `ColumnFinder.find`, `subtractingBackground` | exact pixels and order | study | same columns in the same order on four public and two made-up images, at every separation from 2 to 30; with `subtract_background` too, but for one column of 335 on one image, a pixel aside, where 32-bit pixels tie; `pca`, `normalize_intensity` absent (see below) |
+| a separation chosen by rule from `get_feature_separation`'s counts (no counterpart: Atomap's user reads the plot) | present (next minor), checked on planted lattices and against the tutorials' choices | `ColumnFinder.readSeparation`, `find(in:by:)` | the same columns as the tutorials' separation | study | see below |
 | `Sublattice.find_nearest_neighbors` | present (next minor) | `ColumnNeighbours` | exact | study | |
 | `refine_atom_positions_using_center_of_mass` | present (next minor) | `ColumnRefinement.centreOfMass` | test_fitting_accuracy.py: 1e-4 pixel; held to 1e-9 | study | measured 1.1e-13 pixel |
 | `refine_atom_positions_using_2d_gaussian`, `fit_atom_positions_gaussian`, `Dumbbell_Lattice.refine_position_gaussian` | present (next minor) | `ColumnRefinement.gaussian` | position 1e-4 pixel, width 1e-3 relative (test_fitting_accuracy.py's tolerances; its 1e-7 pixel is for noise-free 64-bit images) | study | measured on the whole public images: median 4e-8, largest 3.9e-5 pixel (1007 columns), the same fits given up; places that hold only noise 1.7e-4 pixel |
@@ -222,10 +223,21 @@ as its introduction tutorial runs it. Rows are not in the totals at the top, whi
 | `get_monolayer_distance_list_from_zone_vector` | present (next minor), registered deviation | `ColumnPlanes.planeDistances` | within Atomap's sampling, see below | study | exact distance; Atomap's is read off samples (see below) |
 | `get_polarization_from_second_sublattice` | present (next minor) | `ColumnStrain.shifts` | 1e-9 pixel | study | the opposite sign: from the cell's middle to the column |
 | strain and rotation from the positions (no counterpart in Atomap; peak pairs, Galindo et al., Ultramicroscopy 107 (2007) 1186) | present (next minor), checked on planted fields only | `ColumnStrain.values` | a planted strained lattice: 1e-4 | study | GPA's conventions, Lagrangian |
+| how well positions repeat; the mean of a value along each plane (no counterpart in Atomap) | present (next minor), checked on planted scatter only | `ColumnScatter.value`, `ColumnPlanes.means` | planted scatter: 8 % (sampling error of about 1700 values) | study | see below |
 | `pca` denoising before finding, dumbbell pairing, Voronoi intensities, scan-distortion estimate, line profiles and maps | missing | | | useful | |
 
 Known differences from Atomap:
 
+- *The suggested separation.* The longest stretch of separations over which the number of columns stays within 3 % and the peaks left out are lower than the
+  kept ones; without one the image is blurred by 1 to 4 pixels and tried again, then with a threshold halfway up the image's range. On the tutorials' film, its bright-field image and the
+  made-up "fantasite" it finds the columns of the tutorials' own separation (1007, 1007, 1089). On the simulated Pt-Ni particle it gives 256 places where the tutorial's
+  separation gives 414: the rest are ripples of the empty area around the particle, lower than a ten thousandth of the image's range, which `find(in:by:)` leaves out. On the SrTiO3 image and the film's cropped copy it finds both sublattices (1088 and 462) where the tutorials' larger
+  separations find the stronger one (505 and 238). Planted square lattices at four angles, with columns 0.15 to 0.25 of the spacing wide, are found whole
+  from 7 pixels between columns without noise, from 8 with noise of a tenth of a column's height and from 12 with noise of 0.4; closer or noisier ones give the right one or none, below 5 pixels
+  at times a wrong one. Without columns Gaussian noise gives no suggestion, sparse counting noise does in up to one image of ten, a smooth texture (noise blurred by 5 pixels) in every second.
+- *Scatter instead of the fit's error.* Atomap reports no uncertainty. On made-up images a fit's own standard error is right for noise independent from pixel to pixel (true
+  error 0.8 to 1.0 of it) and 3 to 8 times too small for noise blurred over one or two pixels; the scatter about the neighbours' middle was
+  within 5 % of the truth in both, also across a layer strained by 3 %. Jitter that moves whole rows of columns is seen only in part.
 - *PCA.* The tutorial finds columns with `pca=True`, a randomised decomposition of the image. Without it Atomap and the kit find 1007 columns in the
   tutorial's image, with it Atomap finds 1009: three more and one less, all within 15 pixels of the image's edge.
 - *Distance to the next plane.* Atomap extends the next plane by 40 steps at both ends and takes the nearest of about 100 samples per column, so its
