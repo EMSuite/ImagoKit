@@ -103,7 +103,10 @@ private func lattice(_ rows: Int, _ columns: Int, step: Double = 20, sigma: Doub
         let directions = try ColumnPlanes.directions(of: columns)
         #expect(directions.map(\.planes.count) == [30, 30, 57, 57])
         #expect(directions.map { abs($0.vector.x) + abs($0.vector.y) } == [20, 20, 40, 40])
-        for d in directions { #expect(Set(d.planes.joined()).count == d.planes.map(\.count).reduce(0, +)) }
+        for d in directions {
+            let members: [Int] = d.planes.flatMap(\.self)
+            #expect(Set(members).count == members.count)
+        }
     }
 
     /// Two planes that share columns: their common step counts once.

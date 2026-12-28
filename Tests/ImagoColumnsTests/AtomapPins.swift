@@ -25,14 +25,12 @@ struct ImagePin: Decodable {
 
     func micrograph() throws -> Micrograph {
         let data = try Data(contentsOf: FixtureDirs.fixtures(of: "ImagoColumnsTests").appendingPathComponent(file))
-        let bytes = [UInt8](data), n = width * height
-        let pixels: [Float]
-        switch bytes.count / n {
-        case 1: pixels = bytes.map { Float($0) }
-        case 2: pixels = (0..<n).map { Float(UInt16(bytes[2 * $0]) | UInt16(bytes[2 * $0 + 1]) << 8) }
-        default: pixels = (0..<n).map { i in
-                Float(bitPattern: (0..<4).reduce(UInt32(0)) { $0 | UInt32(bytes[4 * i + $1]) << UInt32(8 * $1) })
-            }
+        let bytes = [UInt8](data), n = width * height, size = bytes.count / n
+        // One little-endian number of 1, 2 or 4 bytes per pixel; the one of 4 bytes is a Float.
+        let pixels = (0..<n).map { (i: Int) -> Float in
+            var word: UInt32 = 0
+            for k in (0..<size).reversed() { word = word << 8 | UInt32(bytes[i * size + k]) }
+            return size == 4 ? Float(bitPattern: word) : Float(word)
         }
         return try Micrograph(width: width, height: height, pixels: pixels)
     }

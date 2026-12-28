@@ -77,7 +77,10 @@ nonisolated struct ColumnGrid {
         across = Int(width / cell) + 1; down = Int(height / cell) + 1
         starts = [Int](repeating: 0, count: across * down + 1)
         members = [Int](repeating: 0, count: positions.count)
-        let cells = positions.map { [minX, minY, cell, across] p in Int((p.y - minY) / cell) * across + Int((p.x - minX) / cell) }
+        let cells = positions.map { [minX, minY, cell, across] (p: ColumnPosition) -> Int in
+            let row = Int((p.y - minY) / cell), column = Int((p.x - minX) / cell)
+            return row * across + column
+        }
         for c in cells { starts[c + 1] += 1 }
         for c in 0..<(across * down) { starts[c + 1] += starts[c] }
         var next = starts
