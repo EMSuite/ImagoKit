@@ -42,7 +42,8 @@ public nonisolated enum ColumnPlanes {
     /// The repeat directions, shortest step first. `tolerance` is how far a column may lie from where the step leads, as a fraction of half the
     /// nearest-neighbour distance (Atomap's `atom_plane_tolerance`); `neighbours` is how many near columns are looked at for the next one
     /// (Atomap's 15 counts the column itself, so 14 here); columns equally far count all or not at all. A step to columns that are only
-    /// sometimes among them, on a nearly square lattice for example, gives broken planes; more neighbours mend them.
+    /// sometimes among them, on a nearly square lattice for example, gives broken planes; more neighbours mend them
+    /// and can bring longer steps that are broken in turn.
     public static func directions(of columns: [AtomColumn], tolerance: Double = 0.5, neighbours: Int = 14) throws -> [ColumnDirection] {
         guard tolerance.isFinite, tolerance > 0, tolerance <= 1 else { throw ColumnError.parameter("tolerance") }
         guard neighbours >= 1 else { throw ColumnError.parameter("neighbours") }

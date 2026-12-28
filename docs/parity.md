@@ -234,8 +234,8 @@ Known differences from Atomap:
   four columns its far end is also computed from its already extended near end.
   That can make the kit's value the longer one, by up to 0.13 pixel. So can a plane at 45 degrees, whose extension the two may fit over different
   axes: by up to 0.005 pixel.
-- *Order in a plane.* Atomap lists a few planes from end to start (4 of 488 in one image, along steps that are nearly as long as its search); ours all
-  run along the step. On made-up lattices it also lists some out of order, because it sorts them by the distance to a column that is not their end.
+- *Order in a plane.* Atomap lists a few planes from end to start (3 of 488 along the two longest steps of one public image) or out of order (1 of 488),
+  because it sorts a plane by the distance to a column that need not be its end. In the kit every plane runs along the step.
 - *Broken planes.* Along a long step, to columns that are only sometimes among the 15 nearest, planes are interrupted and can share columns, in both (on the
   public SrTiO3 image the fifth and sixth direction hold about three quarters of the steps). The shortest directions are complete.
 - *32-bit images.* Atomap keeps 1 / intensity and what is left after a subtraction in 64 bit, the kit in 32. Of the tutorial's 957 B columns one moves

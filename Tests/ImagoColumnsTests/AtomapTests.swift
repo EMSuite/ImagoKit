@@ -43,7 +43,7 @@ import Testing
         let directions = try ColumnPlanes.directions(of: columns)
         #expect(directions.map { [$0.vector.x, $0.vector.y] } == p.directions.map(\.vector))
         for (ours, atomap) in zip(directions, p.directions) {
-            // Atomap can list a plane of a long step from its end to its start; ours always run along the step.
+            // Atomap can list a plane of a long step from its end to its start or out of order; ours always run along the step.
             func forward(_ plane: [Int]) -> [Int] {
                 let first = columns[plane[0]], last = columns[plane[plane.count - 1]]
                 return (last.x - first.x) * ours.vector.x + (last.y - first.y) * ours.vector.y < 0 ? plane.reversed() : plane
