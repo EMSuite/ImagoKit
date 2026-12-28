@@ -14,6 +14,9 @@ var failures = 0
     if !condition { failures += 1; print("FAIL  \(label)") }
 }
 
+/// The largest value, and NaN when any is NaN or there is none: `max()` alone passes over a NaN, and the check with it.
+func largest<T: BinaryFloatingPoint>(_ values: [T]) -> T { values.contains { $0.isNaN } ? .nan : values.max() ?? .nan }
+
 // A 128 × 96 lattice, 0.0123 nm by 0.0246 nm pixels: one wave at (kx, ky) = (10, −7) bins on DC 5, and one at (−4, 9).
 let (w, h) = (128, 96)
 let (dx, dy) = (0.0123, 0.0246)
@@ -82,7 +85,7 @@ let masked = try MaskedInverseFFT.compute(image, spots: [MaskedInverseFFT.Spot(k
 let one = (0..<(w * h)).map { i -> Double in
     cos(2 * Double.pi * (10 * Double(i % w) / Double(w) - 7 * Double(i / w) / Double(h)))
 }
-check(zip(masked.image.doubles, one).map { abs($0 - $1) }.max()! < 1e-4, "the masked inverse keeps lattice a only")
+check(largest(zip(masked.image.doubles, one).map { abs($0 - $1) }) < 1e-4, "the masked inverse keeps lattice a only")
 check(masked.imaginaryMax < 1e-3, "the masked inverse is real")
 
 // ImagoFilters: the HRTEM filters on a 64 × 64 crop, both precisions.
@@ -117,7 +120,7 @@ for i in cone.indices {
 check(HRTEMFilter.radialProfile(cone, n: 64).count == 32 && HRTEMFilter.rotationalAverage(cone, n: 64).count == 64 * 64,
       "radialProfile and rotationalAverage")
 let ones = try HRTEMFilter.applyMask([Double](repeating: 1, count: 64 * 64), to: square.pixels, n: 64, precision: .float64)
-check(zip(ones.doubles, square.pixels).map { abs($0 - Double($1)) }.max()! < 1e-9, "applyMask with a mask of ones is the identity")
+check(largest(zip(ones.doubles, square.pixels).map { abs($0 - Double($1)) }) < 1e-9, "applyMask with a mask of ones is the identity")
 let full = try HRTEMFilter.filter(square, parameters: .defaults, precision: .float64)
 let stages: [[Double]] = [full.median, full.initialBackground, full.firstPassC, full.background, full.spectrum,
                           full.absfMask, full.wienerMask]
@@ -420,7 +423,7 @@ let found = try GeometricPhaseAnalysis.findReflections(lattice, rows: 64, column
 let foundSet = [found.g1, found.g2].map { [($0.row * 1e6).rounded() / 1e6, ($0.column * 1e6).rounded() / 1e6] }
 check(foundSet == [[0, 0.125], [0.125, 0]], "public GPA finds the two reflections, got \(foundSet)")
 let gpa = try GeometricPhaseAnalysis.analyze(lattice, rows: 64, columns: 64, g1: (0, 0.125), g2: (0.125, 0))
-let worst = (gpa.strainRR + gpa.strainCC + gpa.strainRC + gpa.rotation).map(abs).max() ?? .nan
+let worst = largest((gpa.strainRR + gpa.strainCC + gpa.strainRC + gpa.rotation).map(abs))
 check(gpa.validation == GeometricPhaseAnalysis.Result.validationNone && worst < 1e-8,
       "public GPA of a perfect lattice: zero strain and rotation, validation value none (worst \(worst))")
 do { _ = try GeometricPhaseAnalysis.analyze(lattice, rows: 64, columns: 64, g1: (0, 0.125), g2: (0, 0.25)); check(false, "collinear g") }
@@ -435,16 +438,18 @@ let atoms = try ColumnModel.image(of: planted, width: 128, height: 100)
 let seen = try ColumnFinder.find(in: atoms, separation: 5)
 check(seen.count == 42, "public column finder: every planted column, got \(seen.count)")
 let columns = try ColumnRefinement.refined(seen, in: atoms)
-let miss = columns.map { a in planted.map { hypot($0.x - a.x, $0.y - a.y) }.min() ?? .nan }.max() ?? .nan
+let miss = largest(columns.map { a in planted.map { hypot($0.x - a.x, $0.y - a.y) }.min() ?? .nan })
 check(columns.allSatisfy { $0.origin == .gaussian } && miss < 1e-3, "public column fit: every column where it was planted (worst \(miss) pixel)")
-let left = try ColumnModel.subtracting(columns, from: atoms).pixels.map(abs).max() ?? .nan
+let left = largest(try ColumnModel.subtracting(columns, from: atoms).pixels.map(abs))
 check(left < 1e-2, "public column model: nothing is left of the image (worst \(left) of a peak of 2.8)")
 let directions = try ColumnPlanes.directions(of: columns)
 if let down = directions.first(where: { abs($0.vector.x) < 0.1 }), let across = directions.first(where: { abs($0.vector.y) < 0.1 }) {
     check(abs(down.length - 14) < 0.02 && down.planes.count == 7, "public atomic planes: 7 planes with a step of 14, got \(down.planes.count), \(down.length)")
     let unstrained = try ColumnStrain.Reference(a: ColumnPosition(x: across.vector.x > 0 ? 16 : -16, y: 0), b: ColumnPosition(x: 0, y: down.vector.y > 0 ? 14 : -14))
     let strains = try ColumnStrain.values(columns, a: across, b: down, reference: unstrained)
-    check(strains.count == 42 && strains.allSatisfy { abs($0.strainCC - 0.01) < 1e-4 && abs($0.strainRR) < 1e-4 }, "public strain from the columns: 1 % along x, none along y")
+    let along = largest(strains.map { abs($0.strainCC - 0.01) }), across0 = largest(strains.map { abs($0.strainRR) })
+    // 1e-5: measured against the strained lattice, as GPA does, the strain along x would be 0.0099.
+    check(strains.count == 42 && along < 1e-5 && across0 < 1e-5, "public strain from the columns: 1 % along x, none along y (off by \(along) and \(across0))")
 } else {
     check(false, "public atomic planes: the two steps of the lattice are found")
 }
