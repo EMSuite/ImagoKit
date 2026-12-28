@@ -40,6 +40,17 @@ public nonisolated enum ColumnFinder {
         }
     }
 
+    /// The heights of the peaks each separation finds, highest first, all counted over the same part of the image (as far from the edge as the
+    /// largest separation needs) so that the numbers can be compared.
+    static func peakHeights(in image: Micrograph, separations: ClosedRange<Int>, relativeThreshold: Double) throws -> [[Float]] {
+        let (low, high) = try image.finiteRange(), border = separations.upperBound
+        guard high > low else { return separations.map { _ in [] } }
+        let peaks = try reachingPeaks(image, from: separations.lowerBound, to: border, above: max(low, Float(relativeThreshold) * high)).filter {
+            $0.x >= border && $0.y >= border && $0.x < image.width - border && $0.y < image.height - border
+        }
+        return separations.map { separation in spaced(peaks.filter { $0.reach >= separation }, separation: separation).map(\.value) }
+    }
+
     /// 1 / intensity, which turns dark columns bright (Atomap's tutorial does this to annular bright-field images). Every pixel must be positive.
     public static func reciprocal(of image: Micrograph) throws -> Micrograph {
         let (low, _) = try image.finiteRange()
