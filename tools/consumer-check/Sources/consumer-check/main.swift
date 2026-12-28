@@ -2,6 +2,7 @@
 // stranger's app could compute by hand (a planted lattice, a closed form).
 import Foundation
 import ImagoAlignment
+import ImagoColumns
 import ImagoCore
 import ImagoFFT
 import ImagoFilters
@@ -425,6 +426,31 @@ check(gpa.validation == GeometricPhaseAnalysis.Result.validationNone && worst < 
 do { _ = try GeometricPhaseAnalysis.analyze(lattice, rows: 64, columns: 64, g1: (0, 0.125), g2: (0, 0.25)); check(false, "collinear g") }
 catch let e as GeometricPhaseAnalysisError { check(e == .collinearReflections, "public GPA refuses collinear reflections") }
 catch { check(false, "collinear g: another error \(error)") }
+
+// ImagoColumns: 7 x 6 columns, 16.16 pixels apart along x (16 stretched by 1 %) and 14 along y, drawn, found, fitted and measured.
+let planted = (0..<6).flatMap { r in (0..<7).map { c in
+    AtomColumn(x: 14.3 + 16.16 * Double(c), y: 13.6 + 14 * Double(r), sigmaX: 1.5, sigmaY: 1.5, rotation: 0, volume: 40)
+} }
+let atoms = try ColumnModel.image(of: planted, width: 128, height: 100)
+let seen = try ColumnFinder.find(in: atoms, separation: 5)
+check(seen.count == 42, "public column finder: every planted column, got \(seen.count)")
+let columns = try ColumnRefinement.refined(seen, in: atoms)
+let miss = columns.map { a in planted.map { hypot($0.x - a.x, $0.y - a.y) }.min() ?? .nan }.max() ?? .nan
+check(columns.allSatisfy { $0.origin == .gaussian } && miss < 1e-3, "public column fit: every column where it was planted (worst \(miss) pixel)")
+let left = try ColumnModel.subtracting(columns, from: atoms).pixels.map(abs).max() ?? .nan
+check(left < 1e-2, "public column model: nothing is left of the image (worst \(left) of a peak of 2.8)")
+let directions = try ColumnPlanes.directions(of: columns)
+if let down = directions.first(where: { abs($0.vector.x) < 0.1 }), let across = directions.first(where: { abs($0.vector.y) < 0.1 }) {
+    check(abs(down.length - 14) < 0.02 && down.planes.count == 7, "public atomic planes: 7 planes with a step of 14, got \(down.planes.count), \(down.length)")
+    let unstrained = try ColumnStrain.Reference(a: ColumnPosition(x: across.vector.x > 0 ? 16 : -16, y: 0), b: ColumnPosition(x: 0, y: down.vector.y > 0 ? 14 : -14))
+    let strains = try ColumnStrain.values(columns, a: across, b: down, reference: unstrained)
+    check(strains.count == 42 && strains.allSatisfy { abs($0.strainCC - 0.01) < 1e-4 && abs($0.strainRR) < 1e-4 }, "public strain from the columns: 1 % along x, none along y")
+} else {
+    check(false, "public atomic planes: the two steps of the lattice are found")
+}
+do { _ = try ColumnFinder.find(in: atoms, separation: 0); check(false, "a separation of 0 is refused") }
+catch let e as ColumnError { check(e == .parameter("separation"), "public column finder refuses a separation of 0") }
+catch { check(false, "separation: another error \(error)") }
 
 print("consumer-check summary: \(checks) checks, \(failures) failures")
 if failures > 0 { exit(1) }

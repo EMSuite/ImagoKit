@@ -223,7 +223,8 @@ public nonisolated enum PeakLocalMax {
         for r in 0..<rows { for c in 0..<columns {
             var m = -S.infinity
             for (dr, dc) in offsets {
-                let v = a[min(max(r + dr, 0), rows - 1) * columns + min(max(c + dc, 0), columns - 1)]
+                let row = min(max(r + dr, 0), rows - 1), column = min(max(c + dc, 0), columns - 1)
+                let v = a[row * columns + column]
                 if v > m { m = v }
             }
             out[r * columns + c] = m

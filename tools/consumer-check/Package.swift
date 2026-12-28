@@ -20,6 +20,7 @@ let package = Package(
             .product(name: "ImagoFFT", package: kit),
             .product(name: "ImagoFilters", package: kit),
             .product(name: "ImagoAlignment", package: kit),
+            .product(name: "ImagoColumns", package: kit),
         ]),
     ],
     swiftLanguageModes: [.v6]
