@@ -18,8 +18,8 @@ A weaker sublattice follows from the stronger one: ``ColumnPlanes/positionsBetwe
 and ``ColumnModel/subtracting(_:from:reach:)`` the image to refine them in. Columns are bright; for a bright-field image with dark
 columns take ``ColumnFinder/reciprocal(of:)`` first.
 
-A column whose fit was given up has the origin ``AtomColumn/Origin/failedFit``: its position is a centre of mass, and it has no
-width or volume.
+A column whose fit was given up has the origin ``AtomColumn/Origin/failedFit``: its position is a centre of mass, or the
+one it had where the circle held nothing above its background, and it has no width or volume.
 
 ## Topics
 

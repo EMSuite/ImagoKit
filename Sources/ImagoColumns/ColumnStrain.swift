@@ -22,6 +22,8 @@ public nonisolated enum ColumnStrain {
         public let a: ColumnPosition
         public let b: ColumnPosition
 
+        /// Each step must point the same way as the `vector` of the direction it is used with, whose sign is the kit's choice: a step the other
+        /// way round reads as a distortion of -2.
         public init(a: ColumnPosition, b: ColumnPosition) throws {
             guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite else { throw ColumnError.parameter("reference") }
             let cross = abs(a.x * b.y - a.y * b.x)
@@ -36,10 +38,8 @@ public nonisolated enum ColumnStrain {
             func mean(_ direction: ColumnDirection) throws -> ColumnPosition {
                 try direction.validate(for: columns)
                 var x = 0.0, y = 0.0, n = 0.0
-                for plane in direction.planes {
-                    for (i, j) in zip(plane, plane.dropFirst()) where isReference(columns[i]) && isReference(columns[j]) {
-                        x += columns[j].x - columns[i].x; y += columns[j].y - columns[i].y; n += 1
-                    }
+                for (i, j) in direction.steps where isReference(columns[i]) && isReference(columns[j]) {
+                    x += columns[j].x - columns[i].x; y += columns[j].y - columns[i].y; n += 1
                 }
                 guard n > 0 else { throw ColumnError.parameter("reference") }
                 return ColumnPosition(x: x / n, y: y / n)
@@ -53,14 +53,16 @@ public nonisolated enum ColumnStrain {
         public let column: Int
         /// du_i / dr_j, i and j the image's row (down) or column (to the right).
         public let distortionRR: Double, distortionRC: Double, distortionCR: Double, distortionCC: Double
-        /// How many neighbours the fit used, 2 to 4. A column at the edge of the lattice has fewer and a noisier value.
+        /// How many neighbours the fit used: 4 inside the lattice, 2 or 3 at its edge, where the value is noisier. Only where the columns are so
+        /// irregular that two of them lead to the same one can it be more.
         public let neighbours: Int
 
         /// Strain along the rows' direction (down), along the columns' (to the right), and shear.
         public var strainRR: Double { distortionRR }
         public var strainCC: Double { distortionCC }
         public var strainRC: Double { (distortionRC + distortionCR) / 2 }
-        /// In radians.
+        /// In radians, positive clockwise as the image is seen (row 0 on top): the sign of `GeometricPhaseAnalysis`, and the opposite of
+        /// `AtomColumn.rotation` and of the angle of `strain(along:)`.
         public var rotation: Double { (distortionRC - distortionCR) / 2 }
 
         /// Strain along a direction of the image, `angle` in radians counter-clockwise from the x axis as the image is seen, across an interface
@@ -80,16 +82,14 @@ public nonisolated enum ColumnStrain {
         var wanted = measured
         var alongA = [Int](repeating: 0, count: columns.count), alongB = alongA
         for (direction, step, isA) in [(a, reference.a, true), (b, reference.b, false)] {
-            for plane in direction.planes {
-                for (i, j) in zip(plane, plane.dropFirst()) {
-                    let r = columns[j].y - columns[i].y, c = columns[j].x - columns[i].x
-                    // The step back from j has both signs turned, so its products are the same.
-                    for k in [i, j] {
-                        measured[k].rr += r * step.y; measured[k].rc += r * step.x
-                        measured[k].cr += c * step.y; measured[k].cc += c * step.x
-                        wanted[k].rr += step.y * step.y; wanted[k].rc += step.y * step.x; wanted[k].cc += step.x * step.x
-                        if isA { alongA[k] += 1 } else { alongB[k] += 1 }
-                    }
+            for (i, j) in direction.steps {
+                let r = columns[j].y - columns[i].y, c = columns[j].x - columns[i].x
+                // The step back from j has both signs turned, so its products are the same.
+                for k in [i, j] {
+                    measured[k].rr += r * step.y; measured[k].rc += r * step.x
+                    measured[k].cr += c * step.y; measured[k].cc += c * step.x
+                    wanted[k].rr += step.y * step.y; wanted[k].rc += step.y * step.x; wanted[k].cc += step.x * step.x
+                    if isA { alongA[k] += 1 } else { alongB[k] += 1 }
                 }
             }
         }
@@ -122,7 +122,8 @@ public nonisolated enum ColumnStrain {
     public static func shifts(of others: [AtomColumn], in columns: [AtomColumn], a: ColumnDirection, b: ColumnDirection) throws -> [Shift] {
         try a.validate(for: columns)
         try b.validate(for: columns)
-        for (i, c) in others.enumerated() where !c.x.isFinite || !c.y.isFinite { throw ColumnError.invalidColumn(i) }
+        try others.refuseUnusable()
+        try columns.refuseUnusable()
         func following(_ direction: ColumnDirection) -> [Int: Int] {
             var out: [Int: Int] = [:]
             for plane in direction.planes { for (i, j) in zip(plane, plane.dropFirst()) { out[i] = j } }

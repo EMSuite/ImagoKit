@@ -53,7 +53,7 @@ import Testing
             guard ours.planes == atomap.planes else { continue }
             #expect(zip(between, zip(atomap.between.x, atomap.between.y)).allSatisfy { hypot($0.x - $1.0, $0.y - $1.1) <= 1e-9 })
             #expect(between.count == atomap.between.x.count)
-            // Atomap reads the distance off samples of the next plane's line, 40 steps longer at both ends, so it is never shorter and
+            // Atomap reads the distance off samples of the next plane's line, 40 steps longer at both ends, so here it is never shorter and
             // longer by no more than half the way between two samples can make it (a quarter more for an uneven step). Below four columns its line reaches much further out.
             let distances = try ColumnPlanes.planeDistances(columns, along: ours).map(\.distance)
             try #require(distances.count == atomap.planeDistances.count)
@@ -123,6 +123,22 @@ import Testing
             // Noise has flat minima, in which the two solvers stop a little further apart.
             expectSame(try ColumnRefinement.gaussian(centred, neighbours: neighbours, in: image, mask: fit), pin.fitted, position: 1e-3, name)
         }
+    }
+
+    private struct Negative: Decodable { let image: ImagePin, once: RefinementPins, twice: FittedPins }
+
+    /// An image that runs below 0, and a second round of refinement, which starts from the Gaussians of the first.
+    @Test func refinesNegativePixelsTwice() throws {
+        let p: Negative = try pins("negative"), image = try p.image.micrograph()
+        #expect(image.pixels.min()! < -20)
+        let start = p.once.start.columns, neighbours = try ColumnNeighbours(of: start)
+        let centred = try ColumnRefinement.centreOfMass(start, neighbours: neighbours, in: image)
+        // Atomap raises a 32-bit image in 32 bit, the kit in 64.
+        #expect(farthest(centred, p.once.centred.x, p.once.centred.y) <= 1e-6)
+        let once = try ColumnRefinement.gaussian(centred, neighbours: neighbours, in: image)
+        expectSame(once, p.once.fitted, "once")
+        let again = try ColumnRefinement.centreOfMass(once, neighbours: neighbours, in: image)
+        expectSame(try ColumnRefinement.gaussian(again, neighbours: neighbours, in: image), p.twice, "twice")
     }
 
     private struct Pairs: Decodable { let image: ImagePin, start: [Positions], fraction: [FittedPins], radius: [FittedPins] }

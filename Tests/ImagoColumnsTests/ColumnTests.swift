@@ -96,6 +96,40 @@ private func lattice(_ rows: Int, _ columns: Int, step: Double = 20, sigma: Doub
         #expect(throws: ColumnError.parameter("direction")) { try ColumnPlanes.columnDistances(Array(columns.prefix(4)), along: right) }
     }
 
+    /// The exact lattice of a simulated image: Atomap 0.4.2 finds these four directions, with 30, 30, 57 and 57 planes. Farther columns are equally
+    /// far in groups of eight, of which 14 neighbours hold two.
+    @Test func readsAnExactLattice() throws {
+        let columns = (0..<900).map { AtomColumn(x: 20 + 20 * Double($0 % 30), y: 20 + 20 * Double($0 / 30)) }
+        let directions = try ColumnPlanes.directions(of: columns)
+        #expect(directions.map(\.planes.count) == [30, 30, 57, 57])
+        #expect(directions.map { abs($0.vector.x) + abs($0.vector.y) } == [20, 20, 40, 40])
+        for d in directions { #expect(Set(d.planes.joined()).count == d.planes.map(\.count).reduce(0, +)) }
+    }
+
+    /// Two planes that share columns: their common step counts once.
+    @Test func countsASharedStepOnce() throws {
+        let columns = lattice(2, 3)
+        let across = ColumnDirection(vector: .init(x: 20, y: 0), planes: [[0, 1, 2], [0, 1], [3, 4, 5]])
+        let down = ColumnDirection(vector: .init(x: 0, y: 20), planes: [[0, 3], [1, 4], [2, 5]])
+        let values = try ColumnStrain.values(columns, a: across, b: down, reference: .init(a: .init(x: 20, y: 0), b: .init(x: 0, y: 20)))
+        #expect(values.map(\.neighbours) == [2, 3, 2, 2, 3, 2])
+        var moved = columns
+        moved[1].x += 1
+        // The shared step 0 to 1 is 21 long and the step 1 to 2 is 19: once each, the mean is 20.
+        #expect(try ColumnStrain.Reference(moved, a: across, b: down).a.x == 20)
+    }
+
+    /// A lattice turned counter-clockwise as the image is seen has a negative rotation, as in `GeometricPhaseAnalysis`.
+    @Test func turnsClockwise() throws {
+        let angle = Double.pi / 180
+        let turned = lattice(6, 6) { ColumnPosition(x: $0.x * cos(angle) + $0.y * sin(angle), y: $0.y * cos(angle) - $0.x * sin(angle)) }
+        let directions = try ColumnPlanes.directions(of: turned)
+        func upright(_ d: ColumnDirection) -> ColumnPosition { .init(x: (d.vector.x / 20).rounded() * 20, y: (d.vector.y / 20).rounded() * 20) }
+        let values = try ColumnStrain.values(turned, a: directions[0], b: directions[1],
+                                             reference: .init(a: upright(directions[0]), b: upright(directions[1])))
+        #expect(values.count == 36 && values.allSatisfy { abs($0.rotation + sin(angle)) < 1e-9 })
+    }
+
     /// A strained and turned half against its unstrained half, from the image: the planted deformation comes back.
     @Test func measuresPlantedStrain() throws {
         // x' = x + 0.02 (x - 210) + 0.005 (y - 30), y' = y - 0.01 (y - 30) + 0.015 (x - 210) to the right of x = 210.
@@ -153,7 +187,7 @@ private func lattice(_ rows: Int, _ columns: Int, step: Double = 20, sigma: Doub
     @Test func staysAliveAtTheEdge() throws {
         let image = try drawn(lattice(4, 4), width: 120, height: 120, background: 1)
         // On, beyond and far beyond the edge, two at one place, and a circle without a pixel.
-        let odd = [(0, 0), (119, 119), (-0.4, 60), (-30, 50), (1e8, 5), (50, 50), (50, 50), (3, 118.6)].map { AtomColumn(x: $0.0, y: $0.1) }
+        let odd = [(0.0, 0.0), (119, 119), (-0.4, 60), (-30, 50), (1e8, 5), (50, 50), (50, 50), (3, 118.6)].map { AtomColumn(x: $0.0, y: $0.1) }
         for mask in [ColumnMask.neighbourFraction(0.4), .radius(0.2), .radius(3), .radius(30)] {
             let neighbours = try ColumnNeighbours(of: Array(odd[..<4]) + Array(odd[5...]))
             let columns = Array(odd[..<4]) + Array(odd[5...])
@@ -188,6 +222,19 @@ private func lattice(_ rows: Int, _ columns: Int, step: Double = 20, sigma: Doub
         #expect(throws: ColumnError.noNeighbour(0)) { try ColumnRefinement.refined([columns[0]], in: image) }
         #expect(throws: ColumnError.invalidColumn(1)) { try ColumnNeighbours(of: [columns[0], AtomColumn(x: .nan, y: 0)]) }
         #expect(throws: ColumnError.invalidColumn(0)) { try ColumnModel.image(of: [AtomColumn(x: 1, y: 1, sigmaX: 0)], width: 5, height: 5) }
+        #expect(throws: ColumnError.invalidColumn(0)) { try ColumnModel.image(of: [AtomColumn(x: 1, y: 1, sigmaX: 1e-200)], width: 5, height: 5) }
+        #expect(throws: ColumnError.parameter("size")) { try ColumnModel.image(of: columns, width: .max, height: 2) }
+        let far = [AtomColumn(x: 0, y: 0), AtomColumn(x: 1e200, y: 1e200), AtomColumn(x: 3, y: 5)]
+        #expect(throws: ColumnError.invalidColumn(1)) { try ColumnPlanes.directions(of: far) }
+        #expect(throws: ColumnError.noLattice) { try ColumnPlanes.directions(of: [AtomColumn](repeating: columns[0], count: 40)) }
+        let larger = lattice(6, 6), directions = try ColumnPlanes.directions(of: larger)
+        #expect(throws: ColumnError.invalidColumn(1)) { try ColumnStrain.shifts(of: far, in: larger, a: directions[0], b: directions[1]) }
+        // Two columns fitted at once across a large image.
+        let wide = try Micrograph(width: 1000, height: 1000, pixels: [Float](repeating: 1, count: 1_000_000))
+        let corners = [AtomColumn(x: 10, y: 10), AtomColumn(x: 990, y: 990)]
+        #expect(throws: ColumnError.groupTooLarge(0)) {
+            try ColumnRefinement.gaussian(corners, groups: [[0, 1]], neighbours: ColumnNeighbours(of: corners), in: wide, mask: .radius(5))
+        }
         #expect(throws: ColumnError.parameter("reach")) { try ColumnModel.image(of: columns, width: 5, height: 5, reach: .infinity) }
         #expect(throws: ColumnError.parameter("tolerance")) { try ColumnPlanes.directions(of: columns, tolerance: 0) }
     }

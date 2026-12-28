@@ -217,9 +217,9 @@ as its introduction tutorial runs it. Rows are not in the totals at the top, whi
 | `Sublattice.find_nearest_neighbors` | present (next minor) | `ColumnNeighbours` | exact | study | |
 | `refine_atom_positions_using_center_of_mass` | present (next minor) | `ColumnRefinement.centreOfMass` | test_fitting_accuracy.py: 1e-4 pixel; held to 1e-9 | study | measured 1.1e-13 pixel |
 | `refine_atom_positions_using_2d_gaussian`, `fit_atom_positions_gaussian`, `Dumbbell_Lattice.refine_position_gaussian` | present (next minor) | `ColumnRefinement.gaussian` | position 1e-4 pixel, width 1e-3 relative (test_fitting_accuracy.py's tolerances; its 1e-7 pixel is for noise-free 64-bit images) | study | measured on the whole public images: median 4e-8, largest 3.9e-5 pixel (1007 columns), the same fits given up; places that hold only noise 1.7e-4 pixel |
-| `get_model_image`, `remove_atoms_from_image_using_2d_gaussian` | present (next minor) | `ColumnModel` | the fit's | study | the tutorial's chain A, B, oxygen on the public bright-field image: median 1e-6, 6e-6 and 2e-5 pixel; see the 32-bit note below |
+| `get_model_image`, `remove_atoms_from_image_using_2d_gaussian` | present (next minor) | `ColumnModel` | the fit's | study | the tutorial's chain A, B, oxygen on the public bright-field image: median 1e-6, 6e-6 and 2e-5 pixel, largest 1.4e-5, 0.027 and 0.065 pixel; see the 32-bit note below |
 | `construct_zone_axes`, `find_missing_atoms_from_zone_vector`, `get_atom_distance_list_from_zone_vector` | present (next minor) | `ColumnPlanes.directions`, `positionsBetween`, `columnDistances` | exact vectors and planes | study | `extend_outer_edges`, zone-axis names absent |
-| `get_monolayer_distance_list_from_zone_vector` | present (next minor), registered deviation | `ColumnPlanes.planeDistances` | never longer than Atomap's, and within its sampling | study | exact distance; Atomap's is read off samples (see below) |
+| `get_monolayer_distance_list_from_zone_vector` | present (next minor), registered deviation | `ColumnPlanes.planeDistances` | within Atomap's sampling, see below | study | exact distance; Atomap's is read off samples (see below) |
 | `get_polarization_from_second_sublattice` | present (next minor) | `ColumnStrain.shifts` | 1e-9 pixel | study | the opposite sign: from the cell's middle to the column |
 | strain and rotation from the positions (no counterpart in Atomap; peak pairs, Galindo et al., Ultramicroscopy 107 (2007) 1186) | present (next minor), checked on planted fields only | `ColumnStrain.values` | a planted strained lattice: 1e-4 | study | GPA's conventions, Lagrangian |
 | `pca` denoising before finding, dumbbell pairing, Voronoi intensities, scan-distortion estimate, line profiles and maps | missing | | | useful | |
@@ -229,14 +229,21 @@ Known differences from Atomap:
 - *PCA.* The tutorial finds columns with `pca=True`, a randomised decomposition of the image. Without it Atomap and the kit find 1007 columns in the
   tutorial's image, with it Atomap finds 1009: three more and one less, all within 15 pixels of the image's edge.
 - *Distance to the next plane.* Atomap extends the next plane by 40 steps at both ends and takes the nearest of about 100 samples per column, so its
-  distance is too long: mostly by less than a tenth of a pixel beside a long plane, by up to 8 pixels beside a plane of three columns. For planes below
+  distance is too long: mostly by less than a tenth of a pixel beside a long plane, by several pixels beside a plane of three columns, and by
+  133 pixels in the worst case seen (143 for 10, a plane of three on another side of the image). For planes below
   four columns its far end is also computed from its already extended near end.
+  That can make the kit's value the longer one, by up to 0.13 pixel. So can a plane at 45 degrees, whose extension the two may fit over different
+  axes: by up to 0.005 pixel.
 - *Order in a plane.* Atomap lists a few planes from end to start (4 of 488 in one image, along steps that are nearly as long as its search); ours all
   run along the step.
 - *32-bit images.* Atomap keeps 1 / intensity and what is left after a subtraction in 64 bit, the kit in 32. Of the tutorial's 957 B columns one moves
-  by 0.027 pixel for it, and Atomap given the 32-bit image moves it to the same place: it stands on the edge between two tries of the fit.
+  by 0.027 pixel for it, and Atomap given the 32-bit image moves it to the same place: it stands on the edge between two tries of the fit. The next step starts from there: 8 of the 921
+  oxygen columns differ by more than 0.001 pixel, the largest by 0.065.
 - *Empty circle.* Where a circle holds nothing above its background Atomap reports a fit of volume 0; the kit marks it as failed. Where a circle's pixels
   are all 0 Atomap's centre of mass is NaN; in the kit the column stays.
+- *Exact lattices.* On a simulated image several columns can be equally far, and which of them the 15 nearest hold is chance. The kit then takes none
+  of them; Atomap's choice depends on the order of its search tree.
+- *A fit after a failed one.* It starts from an estimated volume; Atomap starts from the volume 0 it stored if the column had been fitted before.
 - *Clustering.* Atomap clusters a random 150 000 of the neighbour vectors when there are more; the kit takes all, so its answer does not vary.
 - `rotation_enabled=False` and `centre_free=False` have no effect in Atomap 0.4.2, and the kit does not offer them.
 

@@ -18,10 +18,18 @@ public nonisolated struct ColumnDirection: Sendable, Equatable {
     /// The step from a column to the next in its plane, in pixels: the mean over the image, rounded to 0.01.
     public let vector: ColumnPosition
     /// The planes in order across the direction, each as indices into the columns, in the order of the step. A plane has at least two columns.
+    /// Along a long step, to columns as far away as the search reaches, planes can share columns, as Atomap's do.
     public let planes: [[Int]]
 
     /// The step's length in pixels.
     public var length: Double { hypot(vector.x, vector.y) }
+
+    /// Every pair of successive columns, once also where planes share it.
+    var steps: [(from: Int, to: Int)] {
+        struct Pair: Hashable { let from: Int, to: Int }
+        var seen = Set<Pair>()
+        return planes.flatMap { zip($0, $0.dropFirst()) }.filter { seen.insert(Pair(from: $0.0, to: $0.1)).inserted }.map { (from: $0.0, to: $0.1) }
+    }
 
     /// Refuses a direction that was found for other columns, as far as its indices show it.
     func validate(for columns: [AtomColumn]) throws {
@@ -37,7 +45,7 @@ public nonisolated enum ColumnPlanes {
         guard tolerance.isFinite, tolerance > 0, tolerance <= 1 else { throw ColumnError.parameter("tolerance") }
         guard neighbours >= 1 else { throw ColumnError.parameter("neighbours") }
         guard columns.count >= 3 else { throw ColumnError.noLattice }
-        let near = try ColumnNeighbours(of: columns, count: neighbours)
+        let near = try nearColumns(columns, count: neighbours)
         let half = medianNearestDistance(columns, near) / 2
         guard half > 0 else { throw ColumnError.noLattice }
         var out: [ColumnDirection] = []
@@ -87,7 +95,8 @@ public nonisolated enum ColumnPlanes {
     /// plane's columns, which goes on beyond its ends in the direction of its last four columns.
     ///
     /// Atomap measures to the nearest of about a hundred sample points per column on that line drawn 40 steps out at both ends, so its value
-    /// is never shorter, and longer mostly by less than a tenth of a pixel beside a long plane, by several pixels beside a plane of a few columns.
+    /// is longer: mostly by less than a tenth of a pixel beside a long plane, by several pixels and at times far more beside a plane of a few
+    /// columns.
     public static func planeDistances(_ columns: [AtomColumn], along direction: ColumnDirection) throws -> [Distance] {
         try direction.validate(for: columns)
         return zip(direction.planes, direction.planes.dropFirst()).flatMap { plane, next in
@@ -99,8 +108,23 @@ public nonisolated enum ColumnPlanes {
         }
     }
 
-    private static func medianNearestDistance(_ columns: [AtomColumn], _ near: ColumnNeighbours) -> Double {
-        let d = columns.indices.compactMap { i in near.of(i).first.map { hypot(columns[i].x - columns[$0].x, columns[i].y - columns[$0].y) } }.sorted()
+    /// The nearest columns of each. Where the last one taken and the next one are equally far, as on the exact lattice of a simulated image, a
+    /// choice between them would be arbitrary and leave steps that lead there but not back, so all at that distance are left out.
+    private static func nearColumns(_ columns: [AtomColumn], count: Int) throws -> [[Int]] {
+        guard count < Int.max else { throw ColumnError.parameter("neighbours") }
+        let near = try ColumnNeighbours(of: columns, count: count + 1)
+        return columns.indices.map { i in
+            let list = near.of(i)
+            guard list.count > count, let next = list.last else { return Array(list) }
+            func distance(_ j: Int) -> Double { hypot(columns[j].x - columns[i].x, columns[j].y - columns[i].y) }
+            let limit = distance(next) * (1 - 1e-6)
+            return list.dropLast().filter { distance($0) < limit }
+        }
+    }
+
+    private static func medianNearestDistance(_ columns: [AtomColumn], _ near: [[Int]]) -> Double {
+        let d = columns.indices.compactMap { i in near[i].first.map { hypot(columns[i].x - columns[$0].x, columns[i].y - columns[$0].y) } }.sorted()
+        guard !d.isEmpty else { return 0 }
         return d.count % 2 == 1 ? d[d.count / 2] : (d[d.count / 2 - 1] + d[d.count / 2]) / 2
     }
 
@@ -155,13 +179,13 @@ public nonisolated enum ColumnPlanes {
 
     // MARK: the planes
 
-    private static func planes(_ columns: [AtomColumn], _ near: ColumnNeighbours, along v: ColumnPosition, within range: Double) -> [[Int]] {
+    private static func planes(_ columns: [AtomColumn], _ near: [[Int]], along v: ColumnPosition, within range: Double) -> [[Int]] {
         // A step longer than the search range always leads onwards, so a walk ends.
         guard hypot(v.x, v.y) > range else { return [] }
         /// The neighbour closest to one step (forward 1 or back -1) from a column.
         func next(_ i: Int, _ sign: Double) -> Int? {
             var best: (distance: Double, index: Int)?
-            for j in near.of(i) {
+            for j in near[i] {
                 let d = hypot(columns[j].x - columns[i].x - sign * v.x, columns[j].y - columns[i].y - sign * v.y)
                 if d < range, d < best?.distance ?? .infinity { best = (d, j) }
             }

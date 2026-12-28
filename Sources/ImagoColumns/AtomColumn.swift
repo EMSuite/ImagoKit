@@ -38,7 +38,8 @@ public nonisolated struct AtomColumn: Sendable, Equatable {
     public var sigmaY: Double
     /// The turn of the `sigmaX` axis from the image's x axis, in radians from 0 to pi, counter-clockwise as the image is seen (row 0 on top).
     public var rotation: Double
-    /// The integral of the Gaussian over the plane, in intensity times pixels (Atomap's `amplitude_gaussian`). Before a fit it is 1.
+    /// The integral of the Gaussian over the plane, in intensity times pixels (Atomap's `amplitude_gaussian`). Before a fit it is 1, which
+    /// stands for unknown.
     public var volume: Double
     public var origin: Origin
 
@@ -74,12 +75,14 @@ public nonisolated enum ColumnError: Error, Equatable, Sendable {
     case nonPositivePixel
     /// A parameter is out of range; the text names it.
     case parameter(String)
-    /// A column's position or width is not a finite number, or a width is not positive; the value is its index.
+    /// A column's position is not a number or beyond 1e9 pixels, or a width is not a positive number; the value is its index.
     case invalidColumn(Int)
     /// The mask is a fraction of the distance to the next column, and this column (its index) has none.
     case noNeighbour(Int)
     /// The circle around this column (its index) is wider than `ColumnRefinement.largestRadius`.
     case circleTooLarge(Int)
+    /// The columns of this group (its index) lie too far apart, or are too many, to be fitted at once.
+    case groupTooLarge(Int)
     /// The columns repeat in no direction (too few of them, or no lattice).
     case noLattice
 }

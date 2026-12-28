@@ -37,6 +37,8 @@ public nonisolated enum ColumnMask: Sendable, Equatable {
 public nonisolated enum ColumnRefinement {
     /// The widest circle in pixels: a fit holds seven numbers for every pixel of the square around it, on every core at once.
     public static let largestRadius = 256.0
+    /// The most numbers one fit holds: the pixels of the rectangle around its circles, times six for every column in it.
+    static let largestFit = 8_000_000
 
     /// Atomap's usual course in one call: the neighbours, the centre of mass, then the Gaussian fit, with its default masks.
     public static func refined(_ columns: [AtomColumn], in image: Micrograph) throws -> [AtomColumn] {
@@ -62,12 +64,13 @@ public nonisolated enum ColumnRefinement {
         }
     }
 
-    /// Fits a 2D Gaussian to each column (`refine_atom_positions_using_2d_gaussian`). A column that was fitted before starts from
-    /// its Gaussian. Negative pixels are handled as in `centreOfMass`.
+    /// Fits a 2D Gaussian to each column (`refine_atom_positions_using_2d_gaussian`). A column that was fitted before, or
+    /// was given a volume other than the default 1, starts from its Gaussian. Negative pixels are handled as in `centreOfMass`.
     ///
     /// `groups` fits several columns at once, the two of a dumbbell for example (`Dumbbell_Lattice.refine_position_gaussian`): lists of
     /// indices in which each column appears at most once; a column in none stays as it is. The first column's circle serves the whole group,
-    /// and a group is accepted or rejected as one. Without `groups` every column is fitted alone.
+    /// and a group is accepted or rejected as one. A group whose columns lie so far apart, or are so many, that its fit would not fit into
+    /// memory many times over is refused (`ColumnError.groupTooLarge`). Without `groups` every column is fitted alone.
     public static func gaussian(_ columns: [AtomColumn], groups: [[Int]]? = nil, neighbours: ColumnNeighbours, in image: Micrograph,
                                 mask: ColumnMask = .neighbourFraction(0.4)) throws -> [AtomColumn] {
         let source = try Source(image)
@@ -131,11 +134,11 @@ public nonisolated enum ColumnRefinement {
                             return nearest * fraction
                         }
                     }
-                    // No columns back: a circle is too wide.
+                    // No columns back: a circle or the group is too large.
                     return radii.allSatisfy { $0 <= largestRadius } ? body(own, radii, solver) : []
                 }
                 for (g, result) in zip(chunk, done) {
-                    if result.isEmpty { throw ColumnError.circleTooLarge(groups[g][0]) }
+                    if result.isEmpty { throw groups[g].count > 1 ? ColumnError.groupTooLarge(g) : .circleTooLarge(groups[g][0]) }
                     for (i, column) in zip(groups[g], result) { after[i] = column }
                 }
             }
@@ -203,6 +206,7 @@ private nonisolated struct Source: Sendable {
         let x0 = max(0, rounded(columns.map(\.x).min()! - radius)), x1 = min(width, rounded(columns.map(\.x).max()! + radius) + 1)
         let y0 = max(0, rounded(columns.map(\.y).min()! - radius)), y1 = min(height, rounded(columns.map(\.y).max()! + radius) + 1)
         let w = x1 - x0, h = y1 - y0
+        guard max(w, 0) * max(h, 0) <= ColumnRefinement.largestFit / (6 * columns.count) else { return [] }
         if w > 0, h > 0, w * h >= 6 * columns.count {
             var data = [Double](repeating: 0, count: w * h)
             for r in 0..<h { for c in 0..<w { data[r * w + c] = Double(pixels[(r + y0) * width + c + x0]) + raise } }
@@ -253,7 +257,8 @@ private nonisolated struct Source: Sendable {
         let high = median(data.sorted().suffix(max(1, Int(0.03 * Double(data.count)))))
         var p: [Double] = []
         for c in columns {
-            p += [c.origin == .gaussian ? c.volume : 10 * high, c.sigmaX, c.sigmaY, c.x - Double(x0), c.y - Double(y0), c.rotation]
+            let known = c.volume > 0 && (c.origin == .gaussian || c.volume != 1)
+            p += [known ? c.volume : 10 * high, c.sigmaX, c.sigmaY, c.x - Double(x0), c.y - Double(y0), c.rotation]
         }
         solver.minimise(&p, residuals: w * h) { p, residuals, jacobian in
             Self.model(p, minus: data, w: w, h: h, residuals, jacobian)

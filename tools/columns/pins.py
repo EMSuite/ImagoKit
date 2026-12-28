@@ -14,6 +14,8 @@ Writes to Tests/ImagoColumnsTests/Fixtures one JSON file per case and the images
           ones were subtracted.
 - retry   made up: a few weak columns and many places that hold only noise, where fits are rejected, tried again and given up;
           both kinds of mask.
+- negative made up: columns on a sloping ground that runs below 0 (Atomap's fix_negative_values), refined twice in a row, which starts the second
+          fit from the first.
 - pairs   made up: Atomap's dumbbell signal, two columns fitted at once.
 - polar   made up: Atomap's film with a shifted B sublattice, positions only."""
 import json
@@ -130,7 +132,21 @@ _, fraction = refine(image.astype("float32"), start)
 _, radius = refine(image.astype("float32"), start, com=dict(mask_radius=3.0), gauss=dict(mask_radius=3.5))
 write("retry", image=pixels("retry.u8", image, "u1"), fraction=fraction, radius=radius)
 
+# negative
+rng = np.random.Generator(np.random.PCG64(11))
+rows, columns = np.mgrid[0:100, 0:110]
+lattice = [(x + 0.2, y + 0.4) for y in range(12, 95, 15) for x in range(11, 105, 15)]
+image = -40 + 0.3 * columns + 0.2 * rows + rng.normal(0, 1.5, (100, 110))
+for x, y in lattice:
+    image += 45 * np.exp(-((columns - x) ** 2 / 20 + (rows - y) ** 2 / 14))
+image = image.astype("<f4")
+s, once = refine(image, np.round(np.array(lattice)), negative=True)
+s.refine_atom_positions_using_center_of_mass(show_progressbar=False)
+s.refine_atom_positions_using_2d_gaussian(show_progressbar=False)
+write("negative", image=pixels("negative.f32", image, "<f4"), once=once, twice=fitted(s.atom_list))
+
 # pairs
+np.random.seed(5)       # Atomap's dummy data draw their noise from the global generator
 signal = am.dummy_data.get_dumbbell_heterostructure_signal()
 pairs = am.dummy_data.get_dumbbell_heterostructure_dumbbell_lattice()
 image = np.round(signal.data / signal.data.max() * 65535)[:200, :200]

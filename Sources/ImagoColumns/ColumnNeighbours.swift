@@ -24,7 +24,7 @@ public nonisolated struct ColumnNeighbours: Sendable, Equatable {
     public init(of columns: [AtomColumn], count: Int = 8, sublattice: [Int]? = nil) throws {
         guard count >= 1 else { throw ColumnError.parameter("count") }
         if let sublattice, sublattice.count != columns.count { throw ColumnError.parameter("sublattice") }
-        for (i, c) in columns.enumerated() where !c.x.isFinite || !c.y.isFinite { throw ColumnError.invalidColumn(i) }
+        try columns.refuseUnusable()
         var starts = [0], indices: [Int] = []
         starts.reserveCapacity(columns.count + 1)
         if let sublattice {
@@ -45,6 +45,13 @@ public nonisolated struct ColumnNeighbours: Sendable, Equatable {
         }
         self.starts = starts
         self.indices = indices
+    }
+}
+
+extension [AtomColumn] {
+    /// Positions that are no number, or so far out (1e9 pixels) that no grid of cells holds them.
+    nonisolated func refuseUnusable() throws {
+        for (i, c) in enumerated() where !(abs(c.x) < 1e9 && abs(c.y) < 1e9) { throw ColumnError.invalidColumn(i) }
     }
 }
 

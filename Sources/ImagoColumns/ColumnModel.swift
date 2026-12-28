@@ -13,6 +13,7 @@ public nonisolated enum ColumnModel {
     /// (its origin is not `.gaussian`) is drawn too, with the volume and widths it carries; one whose fit failed has no volume.
     public static func image(of columns: [AtomColumn], width: Int, height: Int, reach: Double = 5) throws -> Micrograph {
         guard width > 0, height > 0 else { throw MicrographError.emptySize(width: width, height: height) }
+        guard !width.multipliedReportingOverflow(by: height).overflow else { throw ColumnError.parameter("size") }
         var sum = [Double](repeating: 0, count: width * height)
         try add(columns, times: 1, to: &sum, width: width, height: height, reach: reach)
         return try Micrograph(width: width, height: height, pixels: sum.map { Float($0) })
@@ -33,7 +34,9 @@ public nonisolated enum ColumnModel {
         guard reach.isFinite, reach > 0 else { throw ColumnError.parameter("reach") }
         for (index, c) in columns.enumerated() {
             if index & 255 == 0 { try Task.checkCancellation() }
-            guard c.x.isFinite, c.y.isFinite, c.sigmaX.isFinite, c.sigmaX > 0, c.sigmaY.isFinite, c.sigmaY > 0, c.rotation.isFinite,
+            // The square of a width must be a number above 0 too.
+            guard c.x.isFinite, c.y.isFinite, c.sigmaX > 0, c.sigmaX * c.sigmaX > 1e-300, c.sigmaX * c.sigmaX < 1e300, c.sigmaY > 0,
+                  c.sigmaY * c.sigmaY > 1e-300, c.sigmaY * c.sigmaY < 1e300, c.rotation.isFinite,
                   c.volume.isFinite else { throw ColumnError.invalidColumn(index) }
             let extent = reach * c.majorSigma
             func range(_ centre: Double, _ size: Int) -> Range<Int> {
