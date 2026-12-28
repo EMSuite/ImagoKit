@@ -1,7 +1,7 @@
 # Test fixtures
 
 One row per committed fixture file under `Tests/*/Fixtures/`: size, the script under `tools/` that names it (the generator or its
-pin script; a few scripts write a whole directory; a script found only by file-name prefix, tool-folder name or test module is marked so), and a note where the origin is not the kit's own pinned reference. 263 files.
+pin script; a few scripts write a whole directory; a script found only by file-name prefix, tool-folder name or test module is marked so), and a note where the origin is not the kit's own pinned reference. 275 files.
 
 Licence: every fixture is generated from this kit's own code and the pinned Python reference (named in the README) and ships under the kit's GPL-3.0-only licence, except the rows marked *third party*. No fixture is a whole real dataset (the kikuchipy rows below hold a few patterns of a public CC BY 4.0 dataset): the committed text fixtures carry no personal path or name (checked by search), and real datasets are read from `$MACEM_DATA` and never copied into the repository.
 
@@ -317,3 +317,15 @@ not a dataset copied whole.
 | `ImagoFiltersTests/Fixtures/peak-inf-pins.json` | 8.8 KB | `tools/peaks/inf_pins.py` |  |
 | `ImagoFiltersTests/Fixtures/peak-pins.json` | 206.2 KB | `tools/peaks/pins.py` |  |
 | `ImagoFiltersTests/Fixtures/hrtem-filter-pins.json` | 5.0 KB | retired generator (frozen, see above) |  |
+| `ImagoColumnsTests/Fixtures/film-abf.f32` | 156.2 KB | `tools/columns/pins.py` | *third party*: a crop of `ABF_image.hspy` of atomap_demos (GPL-3.0; the material: 10.1103/PhysRevB.94.201115) |
+| `ImagoColumnsTests/Fixtures/film-adf.f32` | 156.2 KB | `tools/columns/pins.py` | *third party*: a crop of `ADF_image.hspy` of atomap_demos (GPL-3.0; the material: 10.1103/PhysRevB.94.201115) |
+| `ImagoColumnsTests/Fixtures/film-pins.json` | 30.8 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/negative-pins.json` | 9.4 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/negative.f32` | 43.0 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/pairs-pins.json` | 32.0 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/pairs.u16` | 78.1 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/polar-pins.json` | 11.6 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/retry-pins.json` | 36.0 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/retry.u8` | 24.9 KB | `tools/columns/pins.py` |  |
+| `ImagoColumnsTests/Fixtures/sto-adf.u16` | 98.0 KB | `tools/columns/pins.py` | *third party*: a crop of `scripts/srtio3_100.hspy` of atomap_demos (GPL-3.0) |
+| `ImagoColumnsTests/Fixtures/sto-pins.json` | 30.8 KB | `tools/columns/pins.py` |  |
