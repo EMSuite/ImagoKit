@@ -232,8 +232,9 @@ Known differences from Atomap:
   kept ones; without one the image is blurred by 1 to 4 pixels and tried again, then with a threshold halfway up the image's range. On the tutorials' film, its bright-field image and the
   made-up "fantasite" it finds the columns of the tutorials' own separation (1007, 1007, 1089). On the simulated Pt-Ni particle it gives 256 places where the tutorial's
   separation gives 414: the rest are ripples of the empty area around the particle, lower than a ten thousandth of the image's range, which `find(in:by:)` leaves out. On the SrTiO3 image and the film's cropped copy it finds both sublattices (1088 and 462) where the tutorials' larger
-  separations find the stronger one (505 and 238). Planted square lattices with 6 to 55 pixels between columns are found whole with noise up to 0.4 of a column's height (from 8 pixels on; with
-  6 up to 0.1); at 5 pixels only without noise, below that not.
+  separations find the stronger one (505 and 238). Planted square lattices at four angles, with columns 0.15 to 0.25 of the spacing wide, are found whole
+  from 7 pixels between columns without noise, from 8 with noise of a tenth of a column's height and from 12 with noise of 0.4; closer or noisier ones mostly give no suggestion, below 5 pixels
+  at times a wrong one. Noise without columns gives a suggestion in up to a few images of a hundred, a smooth texture (noise blurred by 5 pixels) in every second.
 - *Scatter instead of the fit's error.* Atomap reports no uncertainty. On made-up images a fit's own standard error is right for noise independent from pixel to pixel (true
   error 0.8 to 1.0 of it) and 3 to 8 times too small for noise blurred over one or two pixels; the scatter about the neighbours' middle was
   within 5 % of the truth in both, also across a layer strained by 3 %. Jitter that moves whole rows of columns is seen only in part.

@@ -14,7 +14,7 @@ private struct Noise {
     private var state: UInt64
     init(seed: UInt64) { state = seed }
 
-    private mutating func uniform() -> Double {
+    mutating func uniform() -> Double {
         state &+= 0x9E37_79B9_7F4A_7C15
         var z = state
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
@@ -107,11 +107,28 @@ private func findsEach(_ planted: [AtomColumn], _ found: [AtomColumn], in image:
         let image = try Micrograph(width: 700, height: 700, pixels: pixels)
         #expect(try ColumnFinder.readSeparation(of: image).suggestion != nil)
         let found = try ColumnFinder.find(in: image, by: ColumnFinder.Search(separation: 7, blur: blur))
-        #expect(found.allSatisfy { min($0.x, $0.y) > 92 && max($0.x, $0.y) < 608 })
+        // Up to 4 pixels into the frame the blur mixes both, and a peak there is seen from 7 further.
+        #expect(found.allSatisfy { min($0.x, $0.y) >= 89 && max($0.x, $0.y) <= 611 })
         let whole = planted.filter { min($0.x, $0.y) > 122 && max($0.x, $0.y) < 578 }
         #expect(whole.allSatisfy { p in found.count { hypot($0.x - p.x, $0.y - p.y) < 6 } == 1 })
         let flat = try Micrograph(width: 700, height: 700, pixels: (0..<490_000).map { $0 == 200_300 ? 0 : 1 })
         #expect(try ColumnFinder.readSeparation(of: flat).suggestion == nil)
+        let half = try Micrograph(width: 700, height: 700, pixels: inner.pixels.indices.map { $0 % 700 < 350 ? 3 : inner.pixels[$0] })
+        #expect(try ColumnFinder.readSeparation(of: half).suggestion != nil)
+        var random = Noise(seed: 5)
+        let coarse = try Micrograph(width: 700, height: 700, pixels: (0..<490_000).map { _ in random.uniform() < 0.5 ? 1 : 2 })
+        #expect(try ColumnFinder.readSeparation(of: coarse).suggestion == nil)
+    }
+
+    /// Columns with flat tops, from an image of twelve grey levels, are found as Atomap's way finds them.
+    @Test(arguments: [2, 4, 6]) func keepsColumnsWithFlatTops(separation: Int) throws {
+        let (smooth, _) = try lattice(step: 20, sigma: 5, noise: 0, second: 0.7)
+        let image = try Micrograph(width: 300, height: 300, pixels: smooth.pixels.map { (9 * $0).rounded() })
+        let search = ColumnFinder.Search(separation: separation)
+        #expect(try ColumnFinder.find(in: image, by: search) == ColumnFinder.find(in: image, separation: separation))
+        // One separation alone gives what it gives as one of several.
+        #expect(try ColumnFinder.find(in: image, separation: separation) == ColumnFinder.find(in: image, separations: 1...8)[separation - 1])
+        #expect(try ColumnFinder.readSeparation(of: image).suggestion != nil)
     }
 
     /// Of a large image the middle is read: here the only part with columns.
@@ -132,6 +149,11 @@ private func findsEach(_ planted: [AtomColumn], _ found: [AtomColumn], in image:
             let noise = try Micrograph(width: 200, height: 200, pixels: (0..<40000).map { _ in Float(10 + random.next()) })
             #expect(try ColumnFinder.readSeparation(of: noise).suggestion == nil)
         }
+        // Counting noise: a few pixels with one count or two, strewn over an empty image.
+        for rate in [0.01, 0.03, 0.1] {
+            let counts = (0..<262_144).map { _ -> Float in Float((random.uniform() < rate ? 1 : 0) + (random.uniform() < rate ? 1 : 0)) }
+            #expect(try ColumnFinder.readSeparation(of: Micrograph(width: 512, height: 512, pixels: counts)).suggestion == nil)
+        }
         let flat = try Micrograph(width: 100, height: 100, pixels: [Float](repeating: 1, count: 10000))
         #expect(try ColumnFinder.readSeparation(of: flat).suggestion == nil)
         #expect(try ColumnFinder.find(in: flat, by: ColumnFinder.Search(separation: 5)).isEmpty)
@@ -143,6 +165,7 @@ private func findsEach(_ planted: [AtomColumn], _ found: [AtomColumn], in image:
             try ColumnFinder.readSeparation(of: Micrograph(width: 50, height: 50, pixels: [Float](repeating: .nan, count: 2500)))
         }
         #expect(throws: ColumnError.parameter("separation")) { try ColumnFinder.find(in: flat, by: ColumnFinder.Search(separation: 0)) }
+        #expect(throws: ColumnError.parameter("blur")) { try ColumnFinder.find(in: flat, by: ColumnFinder.Search(separation: 5, blur: 1e6)) }
         #expect(throws: ColumnError.parameter("blur")) { try ColumnFinder.find(in: flat, by: ColumnFinder.Search(separation: 5, blur: -1)) }
     }
 

@@ -30,7 +30,7 @@ public nonisolated enum ColumnFinder {
         let largest = min(separations.upperBound, max(image.width, image.height))
         let threshold = max(low, Float(relativeThreshold) * high)
         let peaks = try reachingPeaks(image, from: separations.lowerBound, to: largest, above: threshold,
-                                      border: separations.lowerBound, wholePlateaus: true)
+                                      border: separations.lowerBound)
         return try separations.map { separation in
             try Task.checkCancellation()
             let candidates = peaks.filter {
@@ -47,8 +47,12 @@ public nonisolated enum ColumnFinder {
     static func peakHeights(in image: Micrograph, separations: ClosedRange<Int>, relativeThreshold: Double) throws -> [[Float]] {
         let (low, high) = try image.finiteRange(), border = separations.upperBound
         guard high > low else { return separations.map { _ in [] } }
-        let peaks = try reachingPeaks(image, from: separations.lowerBound, to: border, above: max(low, Float(relativeThreshold) * high),
-                                      border: border, wholePlateaus: false)
+        let threshold = max(low, Float(relativeThreshold) * high)
+        // Noise of a few grey levels is full of equally high peaks, and each would be searched around up to the largest separation. A lattice with columns
+        // 5 or more pixels apart has one in 25 pixels at most.
+        let dense = try reachingPeaks(image, from: 2, to: 3, above: threshold, border: border, connectedTopsOnce: true).count
+        guard 16 * dense <= (image.width - 2 * border) * (image.height - 2 * border) else { return separations.map { _ in [] } }
+        let peaks = try reachingPeaks(image, from: separations.lowerBound, to: border, above: threshold, border: border, connectedTopsOnce: true)
         let w = image.width
         func height(_ peak: Peak) -> Float {
             let i = peak.y * w + peak.x
@@ -92,13 +96,31 @@ public nonisolated enum ColumnFinder {
         let reach: Int
     }
 
-    /// The pixels above the threshold with no brighter one within `from` pixels and at least `border` (at least `from`) from the edge, brightest first, equal ones in
-    /// row-major order. Of a flat top `wholePlateaus` gives every pixel; without it only those with a lower pixel on the left and above, one
-    /// for a simple shape: a flat area of the image would otherwise cost a search around each of its pixels.
-    static func reachingPeaks(_ image: Micrograph, from smallest: Int, to largest: Int, above threshold: Float,
-                                      border: Int, wholePlateaus: Bool) throws -> [Peak] {
+    /// The pixels above the threshold with no brighter one within `from` pixels and at least `border` (at least `from`) from the edge, brightest first,
+    /// equal ones in row-major order.
+    ///
+    /// Of the equal pixels of a flat top every one is a peak, and `spaced` thins them out. So that a large flat area does not cost a search around each
+    /// of its pixels, a search for one separation passes over what `spaced` would remove. For several, `connectedTopsOnce` passes over a pixel whose left or
+    /// upper neighbour, equally high, stands for the top already; tops of an odd shape can then reach less far than they do, which only a count may accept.
+    static func reachingPeaks(_ image: Micrograph, from smallest: Int, to largest: Int, above threshold: Float, border: Int,
+                              connectedTopsOnce: Bool = false) throws -> [Peak] {
         let w = image.width, h = image.height
         var peaks: [Peak] = []
+        // For one separation: the peak in each cell of that size, an index into `peaks` or -1. Two peaks in one cell would be closer than the separation.
+        let cell = smallest == largest ? smallest : 0
+        let across = cell > 0 ? w / cell + 1 : 0
+        var inCell = [Int](repeating: -1, count: cell > 0 ? across * (h / cell + 1) : 0)
+        var covered = [Bool](repeating: false, count: connectedTopsOnce ? w * h : 0)
+        /// Is a peak of this height closer than the separation?
+        func isTaken(_ x: Int, _ y: Int, _ v: Float) -> Bool {
+            for cy in max(0, y / cell - 1)...(y / cell) {
+                for cx in max(0, x / cell - 1)...min(across - 1, x / cell + 1) {
+                    let k = inCell[cy * across + cx]
+                    if k >= 0, peaks[k].value == v, max(abs(peaks[k].x - x), abs(peaks[k].y - y)) < cell { return true }
+                }
+            }
+            return false
+        }
         try image.pixels.withUnsafeBufferPointer { p in
             /// Is any pixel of the square ring at this distance brighter?
             func brighterRing(_ x: Int, _ y: Int, _ d: Int, than v: Float) -> Bool {
@@ -119,10 +141,17 @@ public nonisolated enum ColumnFinder {
                     let i = y * w + x, v = p[i]
                     // The four direct neighbours settle nearly every pixel (x and y are at least 1 from the edge).
                     guard v > threshold, p[i - 1] <= v, p[i + 1] <= v, p[i - w] <= v, p[i + w] <= v else { continue }
-                    guard wholePlateaus || (p[i - 1] < v && p[i - w] < v) else { continue }
+                    if connectedTopsOnce, (p[i - 1] == v && covered[i - 1]) || (p[i - w] == v && covered[i - w]) {
+                        covered[i] = true
+                        continue
+                    }
+                    if cell > 0, isTaken(x, y, v) { continue }
                     var reach = 0
                     while reach < largest, !brighterRing(x, y, reach + 1, than: v) { reach += 1 }
-                    if reach >= smallest { peaks.append(Peak(x: x, y: y, value: v, reach: reach)) }
+                    guard reach >= smallest else { continue }
+                    if connectedTopsOnce { covered[i] = true }
+                    if cell > 0 { inCell[y / cell * across + x / cell] = peaks.count }
+                    peaks.append(Peak(x: x, y: y, value: v, reach: reach))
                 }
             }
         }

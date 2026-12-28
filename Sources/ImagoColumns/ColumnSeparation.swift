@@ -33,7 +33,7 @@ extension ColumnFinder {
         /// The separations counted: from 2 up to a sixth of the image, at most 60. Empty for an image too small to count in.
         public let separations: Range<Int>
         /// The peaks for each, all counted in the same inner part of the image, as far from the edge as the largest separation needs: fewer than `find` gives.
-        /// Of the image as it is after the suggested blur and above the suggested threshold.
+        /// Of the image as it is after the suggested blur and above the suggested threshold. All 0 where the image is mere noise of a few grey levels.
         public let counts: [Int]
         /// The separations over which the number of columns stays the same within 3 %, nil where it is steady nowhere.
         public let steady: ClosedRange<Int>?
@@ -45,8 +45,9 @@ extension ColumnFinder {
     /// them are found). Of an image wider or higher than 2048 pixels the middle 2048 are read.
     ///
     /// It is a reading of the peaks and no proof of a lattice: noise mostly gives no suggestion, a smooth texture can give one. Where two sublattices
-    /// both stand out, the smaller separation that finds both mostly wins; the larger one is the user's choice. Rows of columns more than about three times as
-    /// far apart as the columns in them can give none.
+    /// are about equally high, the smaller separation that finds both mostly wins; the larger one is the user's choice. Rows of columns more than about three times as
+    /// far apart as the columns in them can give none, and beside a small empty area some of its noise peaks are found with the columns.
+    /// An image that is nowhere positive gives none, the threshold being a part of its brightest pixel.
     public static func readSeparation(of image: Micrograph, relativeThreshold: Double = 0.02) throws -> SeparationReading {
         guard relativeThreshold.isFinite else { throw ColumnError.parameter("relativeThreshold") }
         _ = try image.finiteRange()
@@ -59,16 +60,19 @@ extension ColumnFinder {
             for blur in [0, 1, 1.5, 2, 3, 4] {
                 let smooth = blur > 0 ? try blurred(image, by: blur) : image
                 let (low, high) = try smooth.finiteRange()
+                guard high > 0 else { break }
                 // Halfway between the darkest and the brightest pixel, as the fraction of the brightest that `find` takes.
-                let threshold = halfway && high > 0 ? Double((low + high) / 2 / high) : relativeThreshold
+                let threshold = halfway ? (Double(low) / Double(high) + 1) / 2 : relativeThreshold
                 let heights = try peakHeights(in: smooth, separations: 2...largest, relativeThreshold: threshold)
                 let counts = heights.map(\.count)
                 first = first ?? counts
                 // Peaks closer to each other than about four times the blur are made by it.
                 guard let range = steadyRange(heights, floor: low), Double(range.upperBound) >= 4 * blur else { continue }
                 let center = (Double(range.lowerBound) * Double(range.upperBound)).squareRoot()
+                let separation = Int(center.rounded())
+                guard try isEvenlySpaced(find(in: smooth, separation: separation, relativeThreshold: threshold)) else { continue }
                 return SeparationReading(separations: 2..<(largest + 1), counts: counts, steady: range,
-                                         suggestion: Search(separation: Int(center.rounded()), blur: blur, relativeThreshold: threshold))
+                                         suggestion: Search(separation: separation, blur: blur, relativeThreshold: threshold))
             }
         }
         return SeparationReading(separations: 2..<(largest + 1), counts: first ?? [], steady: nil, suggestion: nil)
@@ -76,32 +80,32 @@ extension ColumnFinder {
 
     /// The columns of an image, brightest first, found in the blurred image where the search asks for a blur. Refine them on the image itself.
     ///
-    /// Two things differ from `find(in:separation:relativeThreshold:)`, which follows Atomap to the pixel: of a flat top one place is taken, and a peak that rises
-    /// less than a ten thousandth of the image's range above the lowest pixel within `separation` is none. An area of one constant value, as a shifted or turned image has at its
-    /// edge, would otherwise fill with columns.
+    /// The peaks are those of `find(in:separation:relativeThreshold:)`, which follows Atomap to the pixel, but for the ones that rise less than a ten thousandth of the
+    /// image's range (from its darkest to its brightest hundredth) above the lowest pixel within `separation`. An area of one constant value, as a shifted or turned
+    /// image has at its edge, would otherwise fill with columns.
     public static func find(in image: Micrograph, by search: Search) throws -> [AtomColumn] {
-        guard search.separation >= 1 else { throw ColumnError.parameter("separation") }
-        guard search.relativeThreshold.isFinite else { throw ColumnError.parameter("relativeThreshold") }
-        guard search.blur.isFinite, search.blur >= 0 else { throw ColumnError.parameter("blur") }
-        let smooth = search.blur > 0 ? try blurred(image, by: search.blur) : image
-        let (low, high) = try smooth.finiteRange(), separation = search.separation
-        guard high > low, separation <= max(image.width, image.height) else { return [] }
-        let peaks = try reachingPeaks(smooth, from: separation, to: separation, above: max(low, Float(search.relativeThreshold) * high),
-                                      border: separation, wholePlateaus: false)
+        let smooth = search.blur == 0 ? image : try blurred(image, by: search.blur)
+        let columns = try find(in: smooth, separation: search.separation, relativeThreshold: search.relativeThreshold)
+        // A sample of the pixels is enough for the range, and one dead pixel does not set it.
+        let sample = stride(from: 0, to: smooth.pixels.count, by: max(1, smooth.pixels.count / 9973)).map { smooth.pixels[$0] }.sorted()
+        guard let largest = sample.last.map({ max(abs($0), abs(sample[0])) }) else { return [] }
+        let edge = sample.count / 100, range = Double(sample[sample.count - 1 - edge]) - Double(sample[edge])
         // The second term is what rounding leaves of a constant area under a blur.
-        let rise = max(1e-4 * (high - low), 4 * Float.ulpOfOne * max(abs(low), abs(high)))
-        return spaced(peaks, separation: separation).filter { peak in
-            let limit = peak.value - rise
-            return (peak.y - separation...peak.y + separation).contains { row in
-                let start = row * smooth.width + peak.x - separation
-                return smooth.pixels[start...(start + 2 * separation)].contains { $0 <= limit }
+        let rise = max(1e-4 * range, 4 * Double(Float.ulpOfOne) * Double(largest))
+        let reach = search.separation
+        return columns.filter { column in
+            let x = Int(column.x), y = Int(column.y)
+            let limit = Double(smooth.pixels[y * smooth.width + x]) - rise
+            return (y - reach...y + reach).contains { row in
+                let start = row * smooth.width + x - reach
+                return smooth.pixels[start...(start + 2 * reach)].contains { Double($0) <= limit }
             }
-        }.map { AtomColumn(x: Double($0.x), y: Double($0.y)) }
+        }
     }
 
     /// The image under a Gaussian blur of `sigma` pixels, to find columns in where noise hides them.
     public static func blurred(_ image: Micrograph, by sigma: Double) throws -> Micrograph {
-        guard sigma.isFinite, sigma > 0 else { throw ColumnError.parameter("sigma") }
+        guard sigma > 0, sigma <= Double(max(image.width, image.height)) else { throw ColumnError.parameter("blur") }
         _ = try image.finiteRange()
         let pixels = try SeparableFilters.gaussianFilter(image.pixels, rows: image.height, columns: image.width, sigma: (sigma, sigma), mode: .nearest)
         return try Micrograph(width: image.width, height: image.height, pixels: pixels, x: image.x, y: image.y)
@@ -115,6 +119,15 @@ extension ColumnFinder {
         pixels.reserveCapacity(width * height)
         for row in top..<(top + height) { pixels += image.pixels[(row * image.width + left)..<(row * image.width + left + width)] }
         return try Micrograph(width: width, height: height, pixels: pixels)
+    }
+
+    /// Do most columns have their nearest neighbour about equally far away? Peaks strewn at random, as the brightest ones of counting noise are, do not.
+    private static func isEvenlySpaced(_ columns: [AtomColumn]) throws -> Bool {
+        let near = try ColumnNeighbours(of: columns, count: 1)
+        let distances = columns.indices.compactMap { i in near.of(i).first.map { hypot(columns[$0].x - columns[i].x, columns[$0].y - columns[i].y) } }.sorted()
+        guard !distances.isEmpty else { return false }
+        let median = distances[distances.count / 2]
+        return 10 * distances.count { $0 >= 0.7 * median && $0 <= 1.4 * median } >= 7 * distances.count
     }
 
     /// The longest stretch of separations, by the ratio of its ends, with a steady number of columns. `heights` holds, from separation 2 on, the
