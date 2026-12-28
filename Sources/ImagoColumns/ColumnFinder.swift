@@ -49,7 +49,7 @@ public nonisolated enum ColumnFinder {
         guard high > low else { return separations.map { _ in [] } }
         let threshold = max(low, Float(relativeThreshold) * high)
         // Noise of a few grey levels is full of equally high peaks, and each would be searched around up to the largest separation. A lattice with columns
-        // 5 or more pixels apart has one in 25 pixels at most.
+        // 5 or more pixels apart has one in 21 pixels at most.
         let dense = try reachingPeaks(image, from: 2, to: 3, above: threshold, border: border, connectedTopsOnce: true).count
         guard 16 * dense <= (image.width - 2 * border) * (image.height - 2 * border) else { return separations.map { _ in [] } }
         let peaks = try reachingPeaks(image, from: separations.lowerBound, to: border, above: threshold, border: border, connectedTopsOnce: true)

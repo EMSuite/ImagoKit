@@ -157,6 +157,9 @@ private func findsEach(_ planted: [AtomColumn], _ found: [AtomColumn], in image:
         let flat = try Micrograph(width: 100, height: 100, pixels: [Float](repeating: 1, count: 10000))
         #expect(try ColumnFinder.readSeparation(of: flat).suggestion == nil)
         #expect(try ColumnFinder.find(in: flat, by: ColumnFinder.Search(separation: 5)).isEmpty)
+        // Nowhere positive: no threshold, and a count for each separation all the same.
+        let negative = try ColumnFinder.readSeparation(of: Micrograph(width: 200, height: 200, pixels: lattice(step: 20, sigma: 4, noise: 0, width: 200, height: 200).image.pixels.map { $0 - 5 }))
+        #expect(negative.suggestion == nil && negative.counts.count == negative.separations.count && !negative.counts.isEmpty)
         let ramp = try Micrograph(width: 100, height: 100, pixels: (0..<10000).map { Float($0 % 100 + $0 / 100) })
         #expect(try ColumnFinder.readSeparation(of: ramp).suggestion == nil)
         let small = try ColumnFinder.readSeparation(of: Micrograph(width: 20, height: 20, pixels: (0..<400).map { Float($0 % 7) }))

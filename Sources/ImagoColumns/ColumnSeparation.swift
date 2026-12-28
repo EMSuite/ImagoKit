@@ -33,7 +33,8 @@ extension ColumnFinder {
         /// The separations counted: from 2 up to a sixth of the image, at most 60. Empty for an image too small to count in.
         public let separations: Range<Int>
         /// The peaks for each, all counted in the same inner part of the image, as far from the edge as the largest separation needs: fewer than `find` gives.
-        /// Of the image as it is after the suggested blur and above the suggested threshold. All 0 where the image is mere noise of a few grey levels.
+        /// Of the image as it is after the suggested blur and above the suggested threshold. All 0 where the image is mere noise of
+        /// a few grey levels or nowhere positive.
         public let counts: [Int]
         /// The separations over which the number of columns stays the same within 3 %, nil where it is steady nowhere.
         public let steady: ClosedRange<Int>?
@@ -75,7 +76,8 @@ extension ColumnFinder {
                                          suggestion: Search(separation: separation, blur: blur, relativeThreshold: threshold))
             }
         }
-        return SeparationReading(separations: 2..<(largest + 1), counts: first ?? [], steady: nil, suggestion: nil)
+        return SeparationReading(separations: 2..<(largest + 1), counts: first ?? [Int](repeating: 0, count: largest - 1), steady: nil,
+                                 suggestion: nil)
     }
 
     /// The columns of an image, brightest first, found in the blurred image where the search asks for a blur. Refine them on the image itself.
