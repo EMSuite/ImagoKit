@@ -12,8 +12,8 @@ background-subtraction and Wiener filters, drift correction and stack alignment,
 object statistics, denoising, FFT filtering and adaptive histogram equalisation, zoom and rotate, and GPA strain. Each number is defined once, pinned against the Python
 packages the field already uses, and checked against planted lattices whose answer is known.
 
-**Status: pre-release (0.x), current version 0.13.1.** <!-- x-release-please-version --> Four modules: `ImagoCore`, `ImagoFFT`, `ImagoFilters` and
-`ImagoAlignment`; most functions have a Float32 and a Float64 path. The supported functions, set against the reference
+**Status: pre-release (0.x), current version 0.13.1.** <!-- x-release-please-version --> Five modules: `ImagoCore`, `ImagoFFT`, `ImagoFilters`,
+`ImagoAlignment` and `ImagoColumns`; most functions have a Float32 and a Float64 path. The supported functions, set against the reference
 packages' documented API, are listed in [`docs/parity.md`](docs/parity.md); the API reference is the
 [DocC site](https://emsuite.github.io/ImagoKit/documentation/). The definitions and validation notes behind each number
 are in [`docs/`](docs/).
@@ -39,9 +39,9 @@ package is built and tested on macOS only. Linux is not supported yet.
 | `ImagoAlignment` | `ImageResampling`: `zoom` and `rotate` (2D, orders 0 to 5) | `scipy.ndimage.zoom`, `rotate` | 0.8.0 |
 | `ImagoFFT` / `ImagoCore` | 1D `rfft`/`irfft`; a real-input 2D path and a mixed-radix Float64 plan (speed; same numbers) | `numpy.fft` | 0.8.0 |
 | `ImagoFilters` | `FFTFilter` (an image filtered through its FFT by a transfer function, or by a kernel through the padded FFT, rescaled to its integer type) and `AdaptiveHistogramEqualization` (CLAHE), for 8-bit and 16-bit images | `kikuchipy.signals.EBSD.fft_filter` and `adaptive_histogram_equalization` (kikuchipy 0.13.1), `skimage.exposure.equalize_adapthist` | next minor |
+| `ImagoColumns` | atom columns: `ColumnFinder`, `ColumnRefinement` (centre of mass, 2D Gaussian fits, dumbbells), `ColumnModel` (an image without the fitted columns), `ColumnPlanes` (atomic planes and their distances), `ColumnStrain` (strain, rotation and sublattice shifts from the positions) | Atomap 0.4.2; strain: planted lattices | next minor |
 
-`docs/benchmarks.md` has the timings against the Python packages. Planned, not yet available: atom-column finding (in a
-module of its own, #115). Open work is in the [issues](https://github.com/EMSuite/ImagoKit/issues).
+`docs/benchmarks.md` has the timings against the Python packages. Open work is in the [issues](https://github.com/EMSuite/ImagoKit/issues).
 
 ## Complex 1D FFT
 

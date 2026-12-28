@@ -3,4 +3,4 @@ version: 1
 builder:
   configs:
     - platform: macos-spm
-      documentation_targets: [ImagoCore, ImagoFFT, ImagoFilters, ImagoAlignment]
+      documentation_targets: [ImagoCore, ImagoFFT, ImagoFilters, ImagoAlignment, ImagoColumns]

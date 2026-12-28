@@ -143,6 +143,34 @@ nickel EBSD patterns by H. W. Ånes et al. (2019), Zenodo
 
 
 ================================================================================
+Port of Atomap (GPL-3.0, this package's own licence)
+================================================================================
+
+Atomap 0.4.2 (https://atomap.org, https://gitlab.com/atomap/atomap), by Magnus
+Nord and the Atomap developers, GPL-3.0. ImagoColumns follows its steps:
+  ColumnFinder.swift, ColumnRefinement.swift
+                                    atom_finding_refining.py, atom_position.py
+  ColumnModel.swift                 tools.py, sublattice.py
+  ColumnNeighbours.swift, ColumnPlanes.swift, ColumnStrain.swift (shifts)
+                                    sublattice.py, atom_plane.py, tools.py
+The code is written anew in Swift.
+
+DensityClusters.swift gives the clusters of scikit-learn's DBSCAN; no
+scikit-learn code is included.
+
+LevenbergMarquardt.swift is a Swift transcription of MINPACK's lmder, qrfac,
+lmpar and qrsolv, the routines behind scipy.optimize.leastsq, which Atomap's fits
+call. MINPACK's licence asks for this acknowledgment: "This product includes
+software developed by the University of Chicago, as Operator of Argonne National
+Laboratory." Minpack Copyright Notice (1999) University of Chicago. All rights
+reserved. Full terms: Licenses/MINPACK.txt.
+
+Tests/ImagoColumnsTests/Fixtures/ holds crops of three images from
+https://gitlab.com/atomap/atomap_demos (GPL-3.0), listed in
+Tests/Fixtures/README.md.
+
+
+================================================================================
 The oracles (run by the fixture generators under tools/)
 ================================================================================
 
@@ -152,3 +180,4 @@ scikit-image 0.26.0 Copyright (c) 2009-2022 the scikit-image team. BSD-3-Clause.
 kikuchipy 0.13.1   Copyright (C) 2019-2026 the kikuchipy developers. GPL-3.0-or-later.
                    Not run by a generator here: its four bundles were written by
                    Electron Microscopy Studio's tools/parity/sem/emit.py and moved.
+Atomap 0.4.2       Copyright (c) the Atomap developers. GPL-3.0.

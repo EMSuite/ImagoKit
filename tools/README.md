@@ -22,6 +22,7 @@ the script that writes it. A regenerated fixture that changes is its own commit,
 | `alignment` | `pins.py` | spline-order shifts and masked phase correlation |
 | `bandpass-channels` | `pins.py` | `butterworth` and `difference_of_gaussians` with `channel_axis` |
 | `colormap` | `pins.py` | the four display colour tables and the sampler |
+| `columns` | `pins.py` | Atomap 0.4.2 on crops of its public images and on made-up ones: finding, fits, planes, shifts. It needs an environment of its own and the images' repository, both named in the script |
 | `csvexport` | `pins.py` | the radial-profile, spots and tidy-results CSV text (see "Not yet from the Python reference") |
 | `denoise` | `pins.py` | TV (Chambolle, Bregman) and non-local-means denoising |
 | `display` | `pins.py` | display normalisation, thumbnails, scale bars, display mapping, spectrum geometry |
@@ -33,6 +34,7 @@ the script that writes it. A regenerated fixture that changes is its own commit,
 | `gpa` | `planted.py` | planted lattices with known strain (see `tools/gpa/README.md`) |
 | `measure` | `pins.py`, `spline_pins.py` | histograms, line profiles, measurement |
 | `noise-limits` | `pins.py` | `ObjectDetection` and `SpectrumSpots` against `reference.py`, their second writing on SciPy |
+| `noise-limits` | `public.py` | the counts on public pictures and in noise in `docs/parity.md`; needs the two Zenodo records |
 | `peaks` | `pins.py`, `inf_pins.py` | `peak_local_max` |
 | `peak-footprint-labels` | `pins.py` | `peak_local_max` with `footprint=`, `labels=` and `num_peaks_per_label` |
 | `precipitation` | `pins.py` | thresholds, binary morphology, `regionprops` |

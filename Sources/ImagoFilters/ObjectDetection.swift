@@ -7,7 +7,7 @@
 //
 //  METHOD, for each side (brighter, darker) and each smoothing of a ladder (Gaussian sigma 1, 2, 4 ... 32 pixels):
 //    1. Background level and noise from the picture: a normal law cut at 1.5 sigma on both sides, by its first two moments, so
-//       objects over a small part of the picture hardly move it.
+//       objects over a small part of the picture hardly move it (figures below).
 //    2. The limit: the height that `falseAlarmRate` maxima of a smooth field of this size and correlation are expected to pass, the
 //       noise being measured on the same field (the t field of Worsley, Evans, Marrett and Neelin 1992, J. Cereb. Blood Flow Metab. 12,
 //       900, and Worsley 1994, Adv. Appl. Probab. 26, 13). A skewed noise (few counts, a clipped black level) raises it by Cornish and
@@ -20,16 +20,17 @@
 //    4. Each object's outline is drawn again at half its own height, on the finest smoothing whose noise is a sixth of that height:
 //       the smoothing that finds an object widens it. An object too weak for any finer smoothing keeps the outline it was found with,
 //       and its area is then too large (a disc of radius 4 pixels at a height of one noise standard deviation: twice).
+//    5. What those outlines leave over is a weaker object found together with a stronger one. It gets its own outline when it stands
+//       alone above three times the noise and the smoothing of step 3 would have found it without the other.
 //  An uneven background is a choice of the caller (`unevenBackground`), as in ImageJ and ParticleSpy: then each picture is first
 //  levelled by the median of its surroundings, at the scale that gives the sharpest outlines. Objects wider than about twice that
 //  scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background.
 //
-//  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Objects raise the
-//  noise read: discs two noise units high by about a tenth at 20 % of the area and by a third or more from 30 % on, and a picture they
-//  mostly cover has no background to measure. A picture without any noise (a simulation) has no such limit and gives nil: threshold it.
-//  Counting pictures of few electrons are smoothed over at least 50 counts. No Python package has this method whole:
-//  tools/noise-limits/reference.py is a second writing of it on SciPy, and the pins compare the two.
-//
+//  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Objects four noise
+//  units high or more leave the noise read alone up to 30 % of the area; two units high they raise it by 6 % at a tenth of the area, 17 %
+//  at a fifth and 39 % at 30 %. From about 40 % on there is no longer a background to measure. A picture without any noise (a simulation)
+//  has no such limit and gives nil: threshold it. Counting pictures of few electrons are smoothed over at least 50 counts. No Python
+//  package has this method whole: tools/noise-limits/reference.py is a second writing of it on SciPy, and the pins compare the two.
 
 import Foundation
 import ImagoCore
@@ -269,7 +270,8 @@ public nonisolated enum ObjectDetection {
         guard count > 0 else { return nil }
         let unit = max(n.deviation * (4 * log(2) / n.squaredWidth).squareRoot(), 1e-6 * contrast)
         return Detection(mask: kept, side: side, smoothing: sigma,
-                         backgroundScale: scale.map(Double.init), noise: n.deviation, limit: high, contrast: contrast, sharpness: sum / Double(count) / unit * Double(count).squareRoot())
+                         backgroundScale: scale.map(Double.init), noise: n.deviation, limit: high, contrast: contrast,
+                         sharpness: sum / Double(count) / unit * Double(count).squareRoot())
     }
 
     /// The picture as heights above its background towards `side`, and the background's level and noise.
