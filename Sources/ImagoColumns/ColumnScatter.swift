@@ -3,12 +3,13 @@
 //  ColumnScatter.swift (ImagoColumns)
 //  How well the positions of the columns repeat, and the mean of a value along each plane.
 //
-//  The error a least-squares fit reports for a position assumes that the noise of one pixel knows nothing of the next. In a recorded image it
-//  mostly does (the detector's response, a resampled or drift-corrected image), and the fit then reports several times too little.
+//  The error a least-squares fit reports for a position assumes that the noise of one pixel is independent of the next. In a recorded image it
+//  mostly is not (the detector's response, a resampled or drift-corrected image), and the fit then reports several times too little.
 //  The positions themselves say more: in a lattice each column lies halfway between its two neighbours in the plane, and the second
 //  difference p₋ - 2p + p₊ of three equally uncertain positions scatters by √6 times the uncertainty of one. An even strain cancels in it, and a
 //  strain that changes from column to column adds little. A real alternation from column to column does not cancel and counts as scatter, so
-//  the value is an upper limit there.
+//  the value is an upper limit there. An error that neighbours share cancels as a strain does and is missed: a scan line's jitter, that moves a
+//  whole row of columns, is seen only partly.
 //
 
 import Foundation
@@ -26,7 +27,10 @@ public nonisolated enum ColumnScatter {
 
     /// The scatter of the positions about the middle of their neighbours along `directions`, the first and shortest ones for example. It is read from the
     /// median, so a defect or a few bad fits do not raise it. Columns whose fit failed are left out. Nil with fewer than 20 threes of columns.
+    ///
+    /// Its own relative error is about 1.7 / √count: a tenth for 300 threes.
     public static func value(of columns: [AtomColumn], along directions: [ColumnDirection]) throws -> Value? {
+        try columns.refuseUnusable()
         struct Three: Hashable { let a: Int, b: Int, c: Int }
         var seen = Set<Three>(), x: [Double] = [], y: [Double] = []
         for direction in directions {
@@ -61,8 +65,8 @@ extension ColumnPlanes {
         public let count: Int
     }
 
-    /// The mean of `values` along each plane, in the order of `direction.planes`. `values` holds one value per column, NaN for a column without one: a distance to
-    /// the next plane, a strain. A plane without a value is left out.
+    /// The mean of `values` along each plane, in the order of `direction.planes`. `values` holds one value per column, NaN for a column without one: a strain for
+    /// example. A plane without a value is left out; one that a gap breaks in two gives two means at about the same position.
     public static func means(of values: [Double], over columns: [AtomColumn], along direction: ColumnDirection) throws -> [PlaneMean] {
         try direction.validate(for: columns)
         guard values.count == columns.count else { throw ColumnError.parameter("values") }
@@ -80,5 +84,15 @@ extension ColumnPlanes {
             return PlaneMean(position: across(plane) - first, mean: mean, standardError: n > 1 ? (square / (n - 1) / n).squareRoot() : .nan,
                              count: own.count)
         }
+    }
+
+    /// The mean distance along each plane, each distance counted for the plane of the column it is measured from.
+    public static func means(of distances: [Distance], over columns: [AtomColumn], along direction: ColumnDirection) throws -> [PlaneMean] {
+        var values = [Double](repeating: .nan, count: columns.count)
+        for d in distances {
+            guard columns.indices.contains(d.column) else { throw ColumnError.parameter("distances") }
+            values[d.column] = d.distance
+        }
+        return try means(of: values, over: columns, along: direction)
     }
 }

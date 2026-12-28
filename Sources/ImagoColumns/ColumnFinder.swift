@@ -29,7 +29,8 @@ public nonisolated enum ColumnFinder {
         // The reach is never wanted beyond the image: a larger separation leaves only the border.
         let largest = min(separations.upperBound, max(image.width, image.height))
         let threshold = max(low, Float(relativeThreshold) * high)
-        let peaks = try reachingPeaks(image, from: separations.lowerBound, to: largest, above: threshold)
+        let peaks = try reachingPeaks(image, from: separations.lowerBound, to: largest, above: threshold,
+                                      border: separations.lowerBound, wholePlateaus: true)
         return try separations.map { separation in
             try Task.checkCancellation()
             let candidates = peaks.filter {
@@ -41,14 +42,25 @@ public nonisolated enum ColumnFinder {
     }
 
     /// The heights of the peaks each separation finds, highest first, all counted over the same part of the image (as far from the edge as the
-    /// largest separation needs) so that the numbers can be compared.
+    /// largest separation needs) so that the numbers can be compared. A height is that of the parabolas through a peak and its neighbours: the
+    /// brightest pixel alone is lower the farther the column's centre lies from a pixel's.
     static func peakHeights(in image: Micrograph, separations: ClosedRange<Int>, relativeThreshold: Double) throws -> [[Float]] {
         let (low, high) = try image.finiteRange(), border = separations.upperBound
         guard high > low else { return separations.map { _ in [] } }
-        let peaks = try reachingPeaks(image, from: separations.lowerBound, to: border, above: max(low, Float(relativeThreshold) * high)).filter {
-            $0.x >= border && $0.y >= border && $0.x < image.width - border && $0.y < image.height - border
+        let peaks = try reachingPeaks(image, from: separations.lowerBound, to: border, above: max(low, Float(relativeThreshold) * high),
+                                      border: border, wholePlateaus: false)
+        let w = image.width
+        func height(_ peak: Peak) -> Float {
+            let i = peak.y * w + peak.x
+            return [1, w].reduce(peak.value) { sum, step in
+                let a = image.pixels[i - step], b = image.pixels[i + step], bend = 2 * peak.value - a - b
+                return bend > 0 ? sum + (b - a) * (b - a) / (8 * bend) : sum
+            }
         }
-        return separations.map { separation in spaced(peaks.filter { $0.reach >= separation }, separation: separation).map(\.value) }
+        return try separations.map { separation in
+            try Task.checkCancellation()
+            return spaced(peaks.filter { $0.reach >= separation }, separation: separation).map(height).sorted(by: >)
+        }
     }
 
     /// 1 / intensity, which turns dark columns bright (Atomap's tutorial does this to annular bright-field images). Every pixel must be positive.
@@ -72,7 +84,7 @@ public nonisolated enum ColumnFinder {
         return try Micrograph(width: image.width, height: image.height, pixels: out, x: image.x, y: image.y)
     }
 
-    private struct Peak {
+    struct Peak {
         let x: Int
         let y: Int
         let value: Float
@@ -80,8 +92,11 @@ public nonisolated enum ColumnFinder {
         let reach: Int
     }
 
-    /// The pixels above the threshold with no brighter one within `from` pixels, brightest first, equal ones in row-major order.
-    private static func reachingPeaks(_ image: Micrograph, from smallest: Int, to largest: Int, above threshold: Float) throws -> [Peak] {
+    /// The pixels above the threshold with no brighter one within `from` pixels and at least `border` (at least `from`) from the edge, brightest first, equal ones in
+    /// row-major order. Of a flat top `wholePlateaus` gives every pixel; without it only those with a lower pixel on the left and above, one
+    /// for a simple shape: a flat area of the image would otherwise cost a search around each of its pixels.
+    static func reachingPeaks(_ image: Micrograph, from smallest: Int, to largest: Int, above threshold: Float,
+                                      border: Int, wholePlateaus: Bool) throws -> [Peak] {
         let w = image.width, h = image.height
         var peaks: [Peak] = []
         try image.pixels.withUnsafeBufferPointer { p in
@@ -98,12 +113,13 @@ public nonisolated enum ColumnFinder {
                 }
                 return false
             }
-            for y in smallest..<max(smallest, h - smallest) {
+            for y in border..<max(border, h - border) {
                 try Task.checkCancellation()
-                for x in smallest..<max(smallest, w - smallest) {
+                for x in border..<max(border, w - border) {
                     let i = y * w + x, v = p[i]
                     // The four direct neighbours settle nearly every pixel (x and y are at least 1 from the edge).
                     guard v > threshold, p[i - 1] <= v, p[i + 1] <= v, p[i - w] <= v, p[i + w] <= v else { continue }
+                    guard wholePlateaus || (p[i - 1] < v && p[i - w] < v) else { continue }
                     var reach = 0
                     while reach < largest, !brighterRing(x, y, reach + 1, than: v) { reach += 1 }
                     if reach >= smallest { peaks.append(Peak(x: x, y: y, value: v, reach: reach)) }
@@ -116,7 +132,7 @@ public nonisolated enum ColumnFinder {
 
     /// scikit-image's `ensure_spacing` with the maximum norm: in the given order a kept peak removes every later one closer than
     /// `separation` along both axes (equal pixels on a flat top).
-    private static func spaced(_ peaks: [Peak], separation: Int) -> [Peak] {
+    static func spaced(_ peaks: [Peak], separation: Int) -> [Peak] {
         guard separation > 1 else { return peaks }
         struct Cell: Hashable { let x: Int, y: Int }
         var kept: [Cell: [Peak]] = [:]

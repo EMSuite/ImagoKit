@@ -81,6 +81,8 @@ public nonisolated enum ColumnPlanes {
         public let y: Double
         /// In pixels.
         public let distance: Double
+        /// The column it is measured from, an index into the columns.
+        public let column: Int
     }
 
     /// From each column to the next in its plane (Atomap's `get_atom_distance_list_from_zone_vector`).
@@ -89,7 +91,7 @@ public nonisolated enum ColumnPlanes {
         return direction.planes.flatMap { plane in
             zip(plane, plane.dropFirst()).map { a, b in
                 Distance(x: (columns[a].x + columns[b].x) / 2, y: (columns[a].y + columns[b].y) / 2,
-                         distance: hypot(columns[b].x - columns[a].x, columns[b].y - columns[a].y))
+                         distance: hypot(columns[b].x - columns[a].x, columns[b].y - columns[a].y), column: a)
             }
         }
     }
@@ -106,7 +108,7 @@ public nonisolated enum ColumnPlanes {
             let line = PlaneLine(next.map { columns[$0].position })
             return plane.map { i in
                 let p = columns[i].position, q = line.closest(to: p)
-                return Distance(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, distance: hypot(p.x - q.x, p.y - q.y))
+                return Distance(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, distance: hypot(p.x - q.x, p.y - q.y), column: i)
             }
         }
     }
