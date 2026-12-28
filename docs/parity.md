@@ -203,6 +203,9 @@ measured bounds the app set (D-SEM-18's one-grey-level rule).
 | masked inverse FFT (Bragg filter) | done | NumPy's `ifft2(ifftshift(fftshift(fft2(x)) · M))` and a planted two-lattice image |
 | HRTEM ABSF and Wiener filters (Kilaas 1998, Mitchell's script) | done | a float64 NumPy/SciPy reading of the same steps; never compared with DigitalMicrograph |
 | GPA strain (Hÿtch, Snoeck and Kilaas 1998) | done (0.8.0), checked on planted fields only | `GeometricPhaseAnalysis`; planted strain fields (see the GPA row above) |
+| objects of a micrograph above its noise: side, smoothing, limit and outline from the picture itself (noise limit: Worsley et al. 1992, J. Cereb. Blood Flow Metab. 12, 900; Friston et al. 1994, Hum. Brain Mapp. 1, 210) | done (unreleased) | `ObjectDetection.find`: a second writing on SciPy (`tools/noise-limits/reference.py`): choices exact, levels to float32 rtol 1e-5, masks to 2 of 25,600 pixels. How well it finds real particles: "Noise limits on public pictures" below |
+| touching objects separated at a neck: distance-map watershed, basins joined again unless the neck is under 0.9 of the smaller half-width and 1.5 pixels narrower | done (unreleased) | `ObjectDetection.separate`: the same second writing, counts and areas exact; planted rectangles, needles and rough needles stay whole |
+| spots of a power spectrum above its noise (exponential law of a noise bin's power, Welch 1967, IEEE Trans. Audio Electroacoust. 15, 70; F law of a ratio of two means) | done (unreleased) | `SpectrumSpots.find`: the same second writing, places exact, numbers to rtol 1e-7; the F law to `scipy.stats.f.sf` |
 | atom columns (Atomap, GPL-3.0) | absent | planned, its own GPL module |
 
 
@@ -211,6 +214,29 @@ measured bounds the app set (D-SEM-18's one-grey-level rule).
 | Function or option group | State | Kit symbol | Counterpart tolerance (source) | Priority | Notes |
 |---|---|---|---|---|---|
 | GPA strain from two reflections of a lattice image (Hytch, Snoeck and Kilaas 1998) | present, checked on planted fields only (0.8.0) | `GeometricPhaseAnalysis.analyze`, `findReflections` | the planted field of `tools/gpa/planted.py` (no upstream package): 2x the plain-numpy selfcheck error per case (uniform 9.8e-4, bump 3.12e-3, bump_oblique 2.97e-3, perfect 1e-6), floor 1e-6, interior only | study | Float64 CPU only; measured errors equal the numpy GPA's (4.89e-4, 1.56e-3, 1.48e-3, 2.5e-11 at size 128); checked on planted fields only: no public lattice image with a stated strain and an open licence was found (searched 2026-11-24, ImagoKit#109); the wording changes when one passes |
+
+## Noise limits on public pictures
+
+Measured with `tools/noise-limits/reference.py` on 28 December 2026. The methods were worked out on other pictures of the same kinds.
+The pictures below were looked at more than once while faults that planted pictures had shown were repaired, so they are a check, not a
+blind test. Particles: hand outlines; a hit is an overlap (intersection over union) above 0.5, a false alarm has under half its pixels on
+any outlined particle. Settings: the defaults (`ObjectDetection.Settings()`), then `separate`.
+
+| Pictures | Particles | Hits | Found | False | Side right / wrong / nothing found | ImageJ 1.54p, best of three usual recipes: hits, false |
+|---|---|---|---|---|---|---|
+| Au 2.2 to 10 nm on carbon, HRTEM, 96 patches ([Zenodo 8201849](https://zenodo.org/records/8201849)) | 273 | 120 | 311 | 31 | 77 / 11 / 8 | 1, over 70,000 |
+| CdSe 5 nm on carbon, 24 patches (same record) | 63 | 0 | 2 | 1 | 0 / 2 / 22 | 0, over 18,000 |
+| TiO2, SEM, 16 pictures ([Zenodo 4563942](https://zenodo.org/records/4563942)) | 1,585 | 626 | 1,030 | 1 | 16 / 0 / 0 | 691, 10 |
+| Noise alone, white and correlated, 60 pictures | 0 | 0 | 1 | 1 | in 1 of 60 pictures | (not run on these) 28,000 in 24 |
+
+- **Weak phase contrast is not found.** CdSe at this dose has almost no mean contrast against carbon, only fringes: nothing is reported.
+- **A particle with a strong bright fringe** can be taken for a bright object (11 of 96 gold patches): give the side then.
+- **Heavily overlapping particles** stay together; ImageJ's watershed separates slightly more of them and cuts long shapes.
+
+Spots: 240 patches of 512 x 512 of the gold and CdSe pictures, no window. 376 spots lay on a ring of the metal's or the crystal's known
+spacings (within 3 % or 2 bins, 3 to 11 % of the plane), 43 did not, most of those between gold's 111 and 200 rings. The six strongest
+maxima by local contrast gave 572 and 868. Noise alone (white, correlated, Poisson on a slope, amorphous film; 400 pictures without and 400
+with a Hann window, at 5 false pictures in 100): 10 and 1 pictures with a spot, 7 of them on the slope without a window.
 
 ## Known limits and decisions
 

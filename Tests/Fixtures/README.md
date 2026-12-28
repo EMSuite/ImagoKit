@@ -314,6 +314,7 @@ not a dataset copied whole.
 | `ImagoFiltersTests/Fixtures/kikuchipy/fft-filter-nickel-ebsd-large/window_highpass.bin` | 28.1 KB | Electron Microscopy Studio `tools/parity/sem/emit.py` (frozen, see above) | *third party*: kikuchipy 0.13.1 output on nickel patterns (CC BY 4.0, Ånes et al.) |
 | `ImagoFiltersTests/Fixtures/kikuchipy/fft-filter-nickel-ebsd-large/window_lowpass.bin` | 28.1 KB | Electron Microscopy Studio `tools/parity/sem/emit.py` (frozen, see above) | *third party*: kikuchipy 0.13.1 output on nickel patterns (CC BY 4.0, Ånes et al.) |
 | `ImagoFiltersTests/Fixtures/kikuchipy/fft-filter-nickel-ebsd-large/window_modified_hann_60.bin` | 480 B | Electron Microscopy Studio `tools/parity/sem/emit.py` (frozen, see above) | *third party*: kikuchipy 0.13.1 output on nickel patterns (CC BY 4.0, Ånes et al.) |
+| `ImagoFiltersTests/Fixtures/noise-limit-pins.json` | 440.2 KB | `tools/noise-limits/pins.py` |  |
 | `ImagoFiltersTests/Fixtures/peak-inf-pins.json` | 8.8 KB | `tools/peaks/inf_pins.py` |  |
 | `ImagoFiltersTests/Fixtures/peak-pins.json` | 206.2 KB | `tools/peaks/pins.py` |  |
 | `ImagoFiltersTests/Fixtures/hrtem-filter-pins.json` | 5.0 KB | retired generator (frozen, see above) |  |

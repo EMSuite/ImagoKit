@@ -32,6 +32,7 @@ the script that writes it. A regenerated fixture that changes is its own commit,
 | `filters` | `pins.py` | Gaussian, uniform, difference of Gaussians, Butterworth, windows |
 | `gpa` | `planted.py` | planted lattices with known strain (see `tools/gpa/README.md`) |
 | `measure` | `pins.py`, `spline_pins.py` | histograms, line profiles, measurement |
+| `noise-limits` | `pins.py` | `ObjectDetection` and `SpectrumSpots` against `reference.py`, their second writing on SciPy |
 | `peaks` | `pins.py`, `inf_pins.py` | `peak_local_max` |
 | `peak-footprint-labels` | `pins.py` | `peak_local_max` with `footprint=`, `labels=` and `num_peaks_per_label` |
 | `precipitation` | `pins.py` | thresholds, binary morphology, `regionprops` |

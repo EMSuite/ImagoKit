@@ -323,6 +323,12 @@ check(squareFootprint != nil && (try? PeakLocalMax.find(peakImage, rows: 7, colu
       "public peak_local_max with footprint and labels")
 check((try? PeakLocalMax.find(peakImage, rows: 7, columns: 7, minDistance: 1))?.map { [$0.row, $0.column] } == [[3, 3], [1, 3]],
       "public peak_local_max")
+let flatPicture = [Float](repeating: 1, count: 1024)
+check(try ObjectDetection.find(flatPicture, rows: 32, columns: 32, settings: .init(side: .darker, smoothing: 2, unevenBackground: true)) == nil,
+      "public object detection")
+check(try ObjectDetection.separate([true, false, true], rows: 1, columns: 3).count == 2, "public separation of objects")
+check(try SpectrumSpots.find(power: flatPicture.map(Double.init), rows: 32, columns: 32, settings: .init(spacing: 4)).isEmpty,
+      "public spectrum spots")
 check(SpotMeasurementError.noPower != SpotMeasurementError.nonFinite, "public noPower and nonFinite")
 check((try? SpotMeasurement.measure(try Micrograph(width: 16, height: 16, pixels: [Float](repeating: 1, count: 256)),
                                     clickRow: 3, clickColumn: 9)) == nil, "a flat window is refused")
