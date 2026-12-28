@@ -4,7 +4,8 @@
 // ImagoKit — image analysis for electron micrographs on Apple platforms: the calibrated image and the exact-length 2D
 // FFT (ImagoCore); the centred power spectrum, its radial profile, FFT-spot spacings and angles, and the masked inverse
 // FFT (ImagoFFT); the HRTEM background-subtraction and Wiener filters (ImagoFilters); drift and stack alignment
-// (ImagoAlignment); atom columns (ImagoColumns, empty so far). NumPy, SciPy and scikit-image are the references, Atomap for the columns.
+// (ImagoAlignment); atom columns, their fits, planes and strain (ImagoColumns). NumPy, SciPy and scikit-image are the references, Atomap for the
+// columns.
 //
 // Swift 6 language mode, nonisolated by default (no `.defaultIsolation`), the three upcoming features enabled below, no
 // unsafe flags (a versioned dependency cannot carry them): a consumer builds the kit optimised itself, and `swift test -c release`
