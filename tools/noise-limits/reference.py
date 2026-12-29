@@ -141,10 +141,10 @@ def despiked(im):
     return im if s == 0 else np.where(r > 1.25 * limit(0.01, im.size, 1.0, False) * s, md, im)
 
 
-def attempt(im, side, sigma, scale, rate, grounds, fine):
+def attempt(im, side, sigma, scale, rate, fine):
     s = ndi.gaussian_filter(im, sigma)
     grow = edge_factor(im.shape[0], sigma)[:, None] * edge_factor(im.shape[1], sigma)[None]
-    e = (s - grounds[scale] if scale else s) * side
+    e = s * side
     m, n, f2, skew = noise(e)
     if n == 0:
         return None
@@ -214,17 +214,17 @@ def find(im, side=None, sigma=None, uneven=False, rate=0.01, least_height=0.5):
         if g >= least
         if sigma or g == 1 or (g <= S / 20 and (b is None or g <= b / 4))
     ]
-    grounds = {b: background(im, b) for b in scales if b}
-    s = ndi.gaussian_filter(im, 1)
-    fine = {(p, b): noise((s - grounds[b] if b else s) * p)[3] for p in (1, -1) for b in scales}
+    # Levelled before any smoothing: a slope smoothed up to the picture's edge bends there.
+    flat = {b: im - background(im, b) if b else im for b in scales}
+    fine = {(p, b): noise(ndi.gaussian_filter(flat[b], 1) * p)[3] for p in (1, -1) for b in scales}
     best = None
     for p, g, b in tries:
-        r = attempt(im, p, g, b, rate / len(tries), grounds, fine[p, b])
+        r = attempt(flat[b], p, g, b, rate / len(tries), fine[p, b])
         if r and (best is None or r["sharpness"] > best["sharpness"]):
             best = r
     if best is None:
         return None
-    best["mask"], tall = redrawn(im, best, grounds, least)
+    best["mask"], tall = redrawn(flat[best["scale"] or None], best, least)
     # Objects far less high than the typical ones (those that reach half the contrast, as in `attempt`) are counted, not returned: faint
     # wrinkles may cover more area than the particles.
     lab = label(best["mask"], connectivity=2)
@@ -262,7 +262,7 @@ def standing(new, e, level, n, sigma):
     return lab, keep
 
 
-def redrawn(im, best, grounds, least=0):
+def redrawn(im, best, least=0):
     """Each object's outline at half its own height, on the finest smoothing whose noise is a sixth of that height: the smoothing
     that finds an object widens it. An object too weak for any finer smoothing keeps the outline it was found with."""
     found = label(best["mask"], connectivity=2)
@@ -277,7 +277,7 @@ def redrawn(im, best, grounds, least=0):
         if sigma >= best["sigma"] or not waiting.any():
             break
         s = ndi.gaussian_filter(im, sigma)
-        e = (s - grounds[best["scale"]] if best["scale"] else s) * best["side"]
+        e = s * best["side"]
         m, n = noise(e)[:2]
         e = e - m
         inside, ready, height, new = first, waiting.copy(), np.zeros(count + 1), None
@@ -298,7 +298,7 @@ def redrawn(im, best, grounds, least=0):
         waiting[owner[new]] = False
     if waiting.any():
         s = ndi.gaussian_filter(im, best["sigma"])
-        e = (s - grounds[best["scale"]] if best["scale"] else s) * best["side"]
+        e = s * best["side"]
         height = np.zeros(count + 1)
         height[1:] = ndi.median(e - noise(e)[0], first, np.arange(1, count + 1))
         out |= waiting[found]
@@ -308,7 +308,7 @@ def redrawn(im, best, grounds, least=0):
     first = True
     for sigma in (o for o in OUTLINES if least <= o < best["sigma"]):
         s = ndi.gaussian_filter(im, sigma)
-        e = (s - grounds[best["scale"]] if best["scale"] else s) * best["side"]
+        e = s * best["side"]
         m, n = noise(e)[:2]
         e = e - m
         if first and not (ndi.gaussian_filter(np.where(best["region"] & ~out, e, 0).astype(im.dtype), best["sigma"]) > best["limit"]).any():

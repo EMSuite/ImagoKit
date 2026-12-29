@@ -137,13 +137,15 @@ public nonisolated enum ObjectDetection {
         guard !tries.isEmpty else { return nil }
         let sides = settings.side.map { [$0] } ?? [.brighter, .darker]
         let rate = settings.falseAlarmRate / Double(tries.count * sides.count)
-        var grounds: [Int: [Float]] = [:]
-        for case let scale? in scales { grounds[scale] = try background(clean, rows, columns, scale: scale) }
+        // Levelled before any smoothing: a slope smoothed up to the picture's edge bends there.
+        let flat = try scales.map { scale -> [Float] in
+            guard let scale else { return clean }
+            return zip(clean, try background(clean, rows, columns, scale: scale)).map { $0 - $1 }
+        }
         // The noise's skewness at the finest smoothing, where most of it is left to read.
-        let finest = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (1, 1))
-        var skews: [[Double]] = []
-        for scale in scales {
-            skews.append(sides.map { heights(finest, rows, columns, side: $0, ground: scale.flatMap { grounds[$0] }).1.skewness })
+        let skews = try flat.map { picture -> [Double] in
+            let finest = try SeparableFilters.gaussianFilter(picture, rows: rows, columns: columns, sigma: (1, 1))
+            return sides.map { heights(finest, rows, columns, side: $0).1.skewness }
         }
         var best: Candidate?
         var done = 0
@@ -152,29 +154,26 @@ public nonisolated enum ObjectDetection {
             let sigma = tries[done].sigma
             let group = tries[done...].prefix { $0.sigma == sigma }
             done += group.count
-            let s = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (sigma, sigma))
             let growth = (rows: edgeFactor(rows, sigma), columns: edgeFactor(columns, sigma))
-            var jobs: [(side: Side, scale: Int?, ground: [Float]?, skewness: Double)] = []
+            var jobs: [(side: Side, scale: Int?, smooth: [Float], skewness: Double)] = []
             for t in group {
-                for (k, side) in sides.enumerated() {
-                    let at = scales.firstIndex(of: t.scale) ?? 0
-                    jobs.append((side, t.scale, t.scale.flatMap { grounds[$0] }, skews[at][k]))
-                }
+                let at = scales.firstIndex(of: t.scale) ?? 0
+                let smooth = try SeparableFilters.gaussianFilter(flat[at], rows: rows, columns: columns, sigma: (sigma, sigma))
+                for (k, side) in sides.enumerated() { jobs.append((side, t.scale, smooth, skews[at][k])) }
             }
             // The sides and the backgrounds of one smoothing side by side, four at most: each needs its own copies of the picture.
             for start in stride(from: 0, to: jobs.count, by: 4) {
                 try Task.checkCancellation()
                 let some = Array(jobs[start..<min(start + 4, jobs.count)])
                 for d in try inParallel(some.count, { i in
-                    try attempt(s, rows, columns, side: some[i].side, sigma: sigma, scale: some[i].scale, ground: some[i].ground,
-                                rate: rate, growth: growth, fineSkewness: some[i].skewness)
+                    try attempt(some[i].smooth, rows, columns, side: some[i].side, sigma: sigma, scale: some[i].scale, rate: rate, growth: growth, fineSkewness: some[i].skewness)
                 }) {
                     if let d, d.sharpness > best?.sharpness ?? -.infinity { best = d }
                 }
             }
         }
         guard let best else { return nil }
-        let (outline, tall) = try redrawn(clean, rows, columns, best, ground: best.scale.flatMap { grounds[$0] }, least: least)
+        let (outline, tall) = try redrawn(flat[scales.firstIndex(of: best.scale) ?? 0], rows, columns, best, least: least)
         // Objects far less high than the typical one are counted, not returned.
         let objects = try Segmentation.label(outline, width: columns, height: rows, connectivity: .eight)
         let own = medians(tall, by: objects.labels, count: objects.count)
@@ -268,9 +267,9 @@ public nonisolated enum ObjectDetection {
     }
 
     private static func attempt(_ s: [Float], _ rows: Int, _ columns: Int, side: Side, sigma: Double, scale: Int?,
-                                ground: [Float]?, rate: Double, growth: (rows: [Double], columns: [Double]),
+                                rate: Double, growth: (rows: [Double], columns: [Double]),
                                 fineSkewness: Double) throws -> Candidate? {
-        let (e, n) = heights(s, rows, columns, side: side, ground: ground)
+        let (e, n) = heights(s, rows, columns, side: side)
         guard n.deviation > 0 else { return nil }
         let area = Double(rows * columns)
         // The skewness read here less two standard errors, or the finest smoothing's carried on: white noise loses it as 1 / sigma.
@@ -335,15 +334,9 @@ public nonisolated enum ObjectDetection {
     }
 
     /// The picture as heights above its background towards `side`, and the background's level and noise.
-    private static func heights(_ s: [Float], _ rows: Int, _ columns: Int, side: Side, ground: [Float]?)
+    private static func heights(_ s: [Float], _ rows: Int, _ columns: Int, side: Side)
         -> ([Float], Noise) {
-        let sign = Float(side.rawValue)
-        var e: [Float]
-        if let ground {
-            e = zip(s, ground).map { ($0 - $1) * sign }
-        } else {
-            e = s.map { $0 * sign }
-        }
+        var e = s.map { $0 * Float(side.rawValue) }
         let n = noise(e, rows, columns)
         let zero = Float(n.level)
         for i in e.indices { e[i] -= zero }
@@ -361,7 +354,7 @@ public nonisolated enum ObjectDetection {
 
     private static let outlineSmoothings: [Double] = [0.5, 0.7, 1, 1.4, 2, 2.8, 4, 5.7, 8, 11.3, 16, 22.6]
 
-    private static func redrawn(_ clean: [Float], _ rows: Int, _ columns: Int, _ best: Candidate, ground: [Float]?,
+    private static func redrawn(_ clean: [Float], _ rows: Int, _ columns: Int, _ best: Candidate,
                                 least: Double) throws -> (outline: [Bool], heights: [Float]) {
         let found = try Segmentation.label(best.mask, width: columns, height: rows, connectivity: .eight)
         guard best.mask.contains(false) else { return (best.mask, [Float](repeating: Float(best.contrast), count: best.mask.count)) }
@@ -377,7 +370,7 @@ public nonisolated enum ObjectDetection {
         for sigma in outlineSmoothings where sigma >= least && sigma < best.smoothing && waiting.contains(true) {
             try Task.checkCancellation()
             let s = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (sigma, sigma))
-            let (e, n) = heights(s, rows, columns, side: best.side, ground: ground)
+            let (e, n) = heights(s, rows, columns, side: best.side)
             var inside = first, ready = waiting, half = [Double](repeating: 0, count: found.count + 1)
             var above = [Bool](repeating: false, count: owner.count)
             for pass in 0..<2 {
@@ -402,17 +395,17 @@ public nonisolated enum ObjectDetection {
         }
         if waiting.contains(true) {
             let s = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (best.smoothing, best.smoothing))
-            let height = medians(heights(s, rows, columns, side: best.side, ground: ground).0, by: first, count: found.count)
+            let height = medians(heights(s, rows, columns, side: best.side).0, by: first, count: found.count)
             for (i, o) in found.labels.enumerated() where waiting[Int(o)] { out[i] = true; tall[i] = Float(height[Int(o)]) }
         }
-        try addWeaker(clean, rows, columns, best, ground: ground, least: least, to: &out, &tall)
+        try addWeaker(clean, rows, columns, best, least: least, to: &out, &tall)
         return (out, tall)
     }
 
     /// Adds what the outlines left over: a weaker object beside a stronger one, found with it as one. It stands alone above three times
     /// the noise at some smoothing (the stronger one's soft edge hangs together with it), and the smoothing that found both would have
     /// found it without the other. A weaker one in contact with one more than twice as high stays that one's edge.
-    private static func addWeaker(_ clean: [Float], _ rows: Int, _ columns: Int, _ best: Candidate, ground: [Float]?, least: Double,
+    private static func addWeaker(_ clean: [Float], _ rows: Int, _ columns: Int, _ best: Candidate, least: Double,
                                   to out: inout [Bool], _ tall: inout [Float]) throws {
         /// Whether the smoothing that found the objects would have found these heights alone.
         func alsoFound(_ e: [Float], where kept: (Int) -> Bool) throws -> [Bool] {
@@ -423,7 +416,7 @@ public nonisolated enum ObjectDetection {
         for sigma in outlineSmoothings where sigma >= least && sigma < best.smoothing {
             try Task.checkCancellation()
             let s = try SeparableFilters.gaussianFilter(clean, rows: rows, columns: columns, sigma: (sigma, sigma))
-            let (e, n) = heights(s, rows, columns, side: best.side, ground: ground)
+            let (e, n) = heights(s, rows, columns, side: best.side)
             // Mostly nothing but soft edges is left over, and all of it together would not have been found.
             if first, try !alsoFound(e, where: { best.region[$0] && !out[$0] }).contains(true) { return }
             first = false
@@ -629,9 +622,10 @@ public nonisolated enum ObjectDetection {
         return med
     }
 
-    /// A surface of second order through the block means (blocks of a quarter of `scale`), and on it the median of what is left within
-    /// 2 · `scale`, smoothed by a block, bilinear between the blocks' centres. Without the surface the median bends off at the picture's
-    /// edges, and the corners of an unevenly lit picture come out as objects. Past the picture's edge the background goes on along its slope (NumPy's `reflect_type="odd"`).
+    /// A surface of second order through the block means (blocks of a quarter of `scale`), and on it the median of what is left within 2 ·
+    /// `scale`, smoothed by a block, bilinear between the blocks' centres. Without the surface the median bends off at the picture's edges,
+    /// and the corners of an unevenly lit picture come out as objects. Past the picture's edge the background goes on along its slope
+    /// (NumPy's `reflect_type="odd"`).
     private static func background(_ a: [Float], _ rows: Int, _ columns: Int, scale: Int) throws -> [Float] {
         let k = max(1, scale / 4), h = (rows + k - 1) / k, w = (columns + k - 1) / k
         var sum = [Double](repeating: 0, count: h * w), size = sum

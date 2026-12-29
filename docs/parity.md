@@ -297,12 +297,19 @@ ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, e
   at most). The tests hold five of these kinds to it. It does not hold for strongly skewed, correlated noise: the speckle of a dark-field
   picture of an amorphous film gave objects in 100 of 100 pictures, the sum of three such pictures in 24, of ten in 2; counts of 0.02 a
   pixel, smoothed before, in 22 of 100.
+- **An uneven background** (`unevenBackground`) keeps the rate: at a stated 5 in 100, 200 pictures of 256 x 256 of noise gave an object in 7
+  when flat, 7 on a ramp of 5 noise units, 7 on a bowl 8.6 units deep and 9 with 900 counts a pixel and corners 20 % darker. Offsets for
+  each scan line as strong as the noise break it: 37 of 200 without levelling, 30 with it.
+- **Precipitates:** no public picture with hand outlines was at hand; the shapes above are planted ones.
 - **Weak phase contrast is not found.** CdSe at this dose has almost no mean contrast against carbon, only fringes: mostly nothing is
   reported. For the same reason about a quarter of the gold patches give nothing, and a gold particle is often outlined in part or in pieces.
 - **A particle with a strong bright fringe** can be taken for a bright object (13 of 192 gold patches): give the side then.
 - **Heavily overlapping particles** stay together; ImageJ's watershed separates slightly more of them and cuts long shapes.
 - **Weaker objects are counted, not returned:** those under half the typical height (`Settings.leastHeight`, 0 returns them all) are in
-  `Detection.weaker`. On the TiO2 pictures these are 20 to 250 wrinkles and scratches of the support a picture.
+  `Detection.weaker`. On the TiO2 pictures these are 20 to 250 wrinkles and scratches of the support a picture. **Where contrast follows
+  thickness** (HAADF, mass-thickness contrast) a small sphere is a low one and is left out too: of 240 planted spheres with a spread of
+  0.2, 0.3, 0.4 and 0.5 in ln(radius), 240, 235, 205 and 178 were returned, and their mean radius read 10.1, 10.3, 11.0 and 12.0 pixels
+  for a true 10.1, 10.2, 10.3 and 10.4. With `leastHeight` 0, 239 or 240 came back each time: use it for a size distribution.
 - **A weaker particle near a stronger one** has its own outline from a gap of about 3 pixels on; in contact with one more than twice as
   high it counts as that one's edge. In 450 planted pairs both were found in 448 with `leastHeight` 0 (weaker discs of radius 5, 8 and 14,
   gaps of 3, 6 and 12 pixels, heights of 20 and 9, 20 and 5, 12 and 4, 6 and 2.5, 60 and 10 noise units).
@@ -312,17 +319,21 @@ ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, e
   no background to measure. Discs four noise units high leave the noise read alone up to 30 %; two units high they raise it by 6 % at a tenth
   of the area, 17 % at a fifth, 39 % at 30 %, so weak objects are missed first.
 
-Spots: 240 patches of 512 x 512 of the gold and CdSe pictures, no window. 287 spots lay on a ring of the metal's or the crystal's known
-spacings (within 3 % or 2 bins, 3 to 11 % of the plane), 23 did not. The six strongest maxima by local contrast gave 572 and 868. Noise
+Spots: 240 patches of 512 x 512 of the gold and CdSe pictures, no window. 279 spots lay on a ring of the metal's or the crystal's known
+spacings (within 3 % or 2 bins, 3 to 11 % of the plane), 21 did not. The six strongest maxima by local contrast gave 572 and 868. Noise
 alone, 200 pictures of 256 x 256 each at a stated 5 in 100: none with a spot for white, correlated and Poisson noise, with and without a
 Hann window, and none on a ramp or a bowl of uneven illumination without a window.
 
 - **The rings of an amorphous film** are background while they are wider than about 4 bins: rings of a lens with an axis ratio up to 1.1 gave
   no spot in 128 pictures at a stated 1 in 100; rings 4 bins wide at the spectrum's edge gave one in 7 of 24. At a stated 5 in
-  100, 13 of 200 pictures with an axis ratio of 1.05 gave one without a window and 4 with a Hann window, against 10 expected at most.
-- **Smoothed pictures, edges, line noise.** Take the transform before any smoothing: after a Gaussian of 1.5 pixels up to 4 of 40 pictures of
-  noise gave a spot at a stated 1 in 100, after 3 pixels with a Hann window 32 of 40. A straight edge across the picture gave one in 15 of 40
+  100, 9 of 200 pictures with an axis ratio of 1.05 gave one without a window and 3 with a Hann window, against 10 expected at most.
+- **Smoothed pictures, edges, line noise.** Take the transform before any smoothing: after a Gaussian of 3 pixels 5 of 40 pictures of
+  noise gave a spot at a stated 1 in 100 with a Hann window. A straight edge across the picture gave one in 8 of 40
   without a window and in none with a Hann window. An offset for each scan line gave one in 1 of 40 or fewer.
+- **A strong lattice** that does not fit the frame a whole number of times leaks along its rows and columns; each spot is read against
+  them. A wave 1, 3 and 10 times as strong as the noise and half a bin off gave one spot and no other in all of 48 planted pictures, and
+  columns of atoms at 20 to 10,000 counts no spot off their lattice in 18.
+- **At most 200 maxima** of each disc size are tried, the strongest first.
 - **A spot's place** is the centre of mass of its power above the background: the wave's own bin in all of 96 planted pictures of waves.
 
 ## Known limits and decisions
