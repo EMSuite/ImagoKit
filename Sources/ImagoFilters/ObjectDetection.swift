@@ -493,7 +493,7 @@ public nonisolated enum ObjectDetection {
     private static func element(_ sigma: Double) -> Double { Double.pi * (1.1774 * sigma) * (1.1774 * sigma) }
 
     /// `work(0) ... work(count - 1)` on every core, in order; the first error is thrown.
-    private static func inParallel<T: Sendable>(_ count: Int, _ work: @Sendable (Int) throws -> T) throws -> [T] {
+    static func inParallel<T: Sendable>(_ count: Int, _ work: @Sendable (Int) throws -> T) throws -> [T] {
         let results = Mutex([Result<T, any Error>?](repeating: nil, count: count))
         DispatchQueue.concurrentPerform(iterations: count) { i in
             let r = Result { try work(i) }

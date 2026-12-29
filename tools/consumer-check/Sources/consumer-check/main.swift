@@ -333,6 +333,7 @@ check(try ObjectDetection.find(flatPicture, rows: 32, columns: 32, settings: .in
 check(try ObjectDetection.separate([true, false, true], rows: 1, columns: 3).count == 2, "public separation of objects")
 check(try SpectrumSpots.find(power: flatPicture.map(Double.init), rows: 32, columns: 32, settings: .init(spacing: 4)).isEmpty,
       "public spectrum spots")
+check(try SpectrumSpots.find(power: SpectrumValues.float32(flatPicture), rows: 32, columns: 32).isEmpty, "public spots of a held spectrum")
 check(SpotMeasurementError.noPower != SpotMeasurementError.nonFinite, "public noPower and nonFinite")
 check((try? SpotMeasurement.measure(try Micrograph(width: 16, height: 16, pixels: [Float](repeating: 1, count: 256)),
                                     clickRow: 3, clickColumn: 9)) == nil, "a flat window is refused")
