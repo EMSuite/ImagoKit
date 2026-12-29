@@ -167,8 +167,9 @@ reserved. Full terms: Licenses/MINPACK.txt.
 
 Tests/ImagoColumnsTests/Fixtures/ holds crops of three images from
 https://gitlab.com/atomap/atomap_demos (GPL-3.0), listed in
-Tests/Fixtures/README.md. Its precipitate-* files are one image and the atom
-positions, averaged per column, of "Simulated STEM and HRTEM images of sheared
+Tests/Fixtures/README.md. Its precipitate-* files are one image, converted to
+float32, and the atom positions, averaged per column, with the strain computed
+from them, of "Simulated STEM and HRTEM images of sheared
 beta'' precipitates" by E. Christiansen, I. G. Ringdalen, R. Bjorge, C. D.
 Marioara and R. Holmestad (2020), Zenodo 10.5281/zenodo.3694308, CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/).

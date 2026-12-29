@@ -66,8 +66,8 @@ channel-last multichannel, float or integer.
 
 ### Strain
 
-Geometric phase analysis (Hytch, Snoeck and Kilaas 1998) from two reflections. Checked on planted lattices only: not
-validated on a real dataset.
+Geometric phase analysis (Hytch, Snoeck and Kilaas 1998) from two reflections. Checked on planted lattices
+and on a simulated image whose atoms are known, not on a recorded one.
 
 - ``GeometricPhaseAnalysis``
 - ``GeometricPhaseAnalysisError``

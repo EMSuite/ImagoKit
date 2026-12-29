@@ -3,7 +3,7 @@
 
     python3 -I tools/gpa/precipitate.py MULTEM0101_STEM_output.hspy
 
-numpy, scipy and h5py. The file is one of E. Christiansen, I. G. Ringdalen, R. Bjorge, C. D. Marioara and R. Holmestad, "Simulated STEM and
+Written with numpy 2.5.5, scipy 1.18.1 and h5py 3.16.0. The file is one of E. Christiansen, I. G. Ringdalen, R. Bjorge, C. D. Marioara and R. Holmestad, "Simulated STEM and
 HRTEM images of sheared beta'' precipitates", Zenodo, 10.5281/zenodo.3694308, CC BY 4.0 (sha256 below). It holds a MULTEM multislice of a
 beta'' precipitate in aluminium at 200 kV, seen along the needle: the matrix around it was relaxed by molecular dynamics, so it is strained,
 and the file lists the atoms the image was computed from. This precipitate is the one that was not sheared, so every column is straight.
@@ -71,7 +71,7 @@ def main():
     for i in np.flatnonzero(aluminium & np.isfinite(d[:, 0])):
         rows[i].update(away=round(away[i], 3), distortion=[round(v, 6) for v in d[i]])
     image.astype("<f4").tofile(OUT / "precipitate-haadf.f32")
-    truth = {"source": "10.5281/zenodo.3694308, MULTEM0101_STEM_output.hspy, CC BY 4.0", "width": image.shape[1], "height": image.shape[0],
+    truth = {"source": "E. Christiansen et al., Zenodo, 10.5281/zenodo.3694308, MULTEM0101_STEM_output.hspy, CC BY 4.0; changed: see tools/gpa/precipitate.py", "width": image.shape[1], "height": image.shape[0],
              "pixel": PIXEL, "first": FIRST, "cell": CELL, "step": STEP}
     body = ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows)
     (OUT / "precipitate-truth.json").write_text(json.dumps(truth, separators=(",", ":"))[:-1] + ',"columns":[\n' + body + "\n]}\n")

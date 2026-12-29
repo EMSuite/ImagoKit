@@ -4,7 +4,7 @@
 //  in a published simulation (SimulatedPrecipitate; tools/gpa/precipitate.py). The truth at a column is the affine map of its eight neighbours.
 //
 //  GPA smooths over about 1 / (2 pi sigma), here 1.6 Å, so it is held to the truth by distance from the precipitate, whose own lattice differs.
-//  Every bound is about 1.5 times the error measured on 2026-12-29, which a test prints.
+//  Every bound is 1.4 to 1.6 times the error measured on 2026-12-29, which a test prints.
 //
 
 import Foundation
@@ -43,12 +43,13 @@ import Testing
     }
 
     /// The whole cell, drawn from the column places: what GPA itself adds, without the optics.
-    @Test(arguments: [0.2, 0.3]) func theDrawnCell(sigma: Double) throws {
+    @Test(arguments: [(sigma: 0.2, rms: 1e-4, largest: 7e-4), (sigma: 0.3, rms: 2.7e-4, largest: 1.7e-3)])
+    func theDrawnCell(sigma: Double, rms: Double, largest: Double) throws {
         let truth = try SimulatedPrecipitate.load(), side = 512
         let g = truth.cell / truth.step / Double(side)
         let result = try GPA.analyze(truth.drawn(side: side), rows: side, columns: side, g1: (0, g), g2: (g, 0), sigmaInLatticeUnits: sigma)
         func at(_ away: Range<Double>) -> [[Double]] { errors(result, truth, pixel: truth.cell / Double(side), first: 0, margin: 25, away: away) }
-        check(at(10..<60), count: 902, rms: 2.7e-4, largest: 1.7e-3, "drawn, sigma \(sigma), from 10 Å")
+        check(at(10..<60), count: 902, rms: rms, largest: largest, "drawn, sigma \(sigma), from 10 Å")
         check(at(6..<10), count: 138, rms: 3e-3, largest: 0.013, "drawn, sigma \(sigma), 6 to 10 Å")
         check(at(3..<6), count: 74, rms: 8.5e-3, largest: 0.024, "drawn, sigma \(sigma), 3 to 6 Å")
     }
@@ -64,7 +65,7 @@ import Testing
               "published, 2 to 5 Å")
     }
 
-    /// An image's brightness holds no strain. The undiffracted peak once reached through a wide mask: 0.3 of the spacing lets 0.4 % of it by,
+    /// A uniform brightness holds no strain. The undiffracted peak once reached through a wide mask: 0.3 of the spacing lets 0.4 % of it by,
     /// which added 1 % of strain to the drawn cell above.
     @Test(arguments: [0.2, 0.3, 0.4]) func brightnessIsNoStrain(sigma: Double) throws {
         let p = PlantedLattice("bump")
@@ -72,6 +73,45 @@ import Testing
         let bright = try GPA.analyze(p.image.map { $0 + 1000 }, rows: p.n, columns: p.n, g1: p.g1, g2: p.g2, sigmaInLatticeUnits: sigma)
         for (a, b) in [(dark.dRR, bright.dRR), (dark.dRC, bright.dRC), (dark.dCR, bright.dCR), (dark.dCC, bright.dCC)] {
             #expect(p.interiorMax(a, b) <= 1e-9)
+        }
+    }
+
+    /// A brightness that changes slowly, ten times the fringes, adds next to none: a thicker middle, contamination. It added 19 % before.
+    @Test func aSlowChangeOfBrightnessIsHardlyStrain() throws {
+        let p = PlantedLattice("perfect"), centre = Double(p.n - 1) / 2
+        let image = p.image.enumerated().map { (k, value) -> Double in
+            let row = Double(k / p.n) - centre, column = Double(k % p.n) - centre
+            return value + 20 * exp(-(row * row + column * column) / (2 * 20 * 20))
+        }
+        let result = try GPA.analyze(image, rows: p.n, columns: p.n, g1: p.g1, g2: p.g2, sigmaInLatticeUnits: 0.3)
+        let none = [Double](repeating: 0, count: p.n * p.n)
+        let most = max(p.interiorMax(result.dRR, none), p.interiorMax(result.dCC, none))
+        print("GPA under a hump of brightness: \(most)")
+        #expect(most <= 0.012)
+    }
+
+    /// Where the image is empty there is no phase, whatever the brightness of the lattice beside it, and an empty area in the reference window
+    /// does not set the strain of the crystal. The crystal's own edge does, by 1.5 % across it here.
+    @Test func anEmptyAreaHasNoStrain() throws {
+        let n = 256, g = 1.0 / 8
+        let image = (0..<(n * n)).map { (k: Int) -> Double in
+            let row = Double(k / n), column = Double(k % n)
+            return column < 128 ? 2 + cos(2 * Double.pi * g * row) + cos(2 * Double.pi * g * column) : 0
+        }
+        let whole = GPA.ReferenceWindow(rows: 64..<192, columns: 40..<216)
+        let result = try GPA.analyze(image, rows: n, columns: n, g1: (0, g), g2: (g, 0), reference: whole)
+        #expect(result.dRR[128 * n + 192].isNaN && result.dCC[128 * n + 192].isNaN)
+        print("GPA beside an empty area: \(result.dRR.filter(\.isNaN).count) pixels without a phase, offset \(result.referenceOffset)")
+        #expect(abs(result.dRR[128 * n + 64]) <= 1e-3 && abs(result.dCC[128 * n + 64]) <= 0.022)
+    }
+
+    /// An image without fringes: what rounding leaves is not read as a lattice. 60 is no power of two, so its transform does round.
+    @Test(arguments: [60, 64]) func aConstantImageHasNoStrain(n: Int) throws {
+        let flat = [Double](repeating: 0.1, count: n * n)
+        let result = try GPA.analyze(flat, rows: n, columns: n, g1: (0, 0.125), g2: (0.125, 0))
+        #expect(result.dRR.allSatisfy(\.isNaN) && result.dCC.allSatisfy(\.isNaN))
+        #expect(throws: GeometricPhaseAnalysisError.invalidReferenceWindow) {
+            try GPA.analyze(flat, rows: n, columns: n, g1: (0, 0.125), g2: (0.125, 0), reference: .init(rows: 0..<n, columns: 0..<n))
         }
     }
 }

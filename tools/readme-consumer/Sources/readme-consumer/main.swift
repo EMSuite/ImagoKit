@@ -75,7 +75,7 @@ let cleaned = try BinaryMorphology.opening(foreground, width: n, height: n)
 print("background at a corner:", background[0], "; mask pixels before and after the opening:",
       foreground.filter { $0 }.count, cleaned.filter { $0 }.count)
 
-// GPA strain of the lattice image from its two strongest reflections (planted truth only; not validated on real data).
+// GPA strain of the lattice image from its two strongest reflections (checked on simulated images; not on a recorded one).
 let lattice = pixels.map(Double.init)
 let reflections = try GeometricPhaseAnalysis.findReflections(lattice, rows: n, columns: n)
 let strain = try GeometricPhaseAnalysis.analyze(lattice, rows: n, columns: n, g1: reflections.g1, g2: reflections.g2)

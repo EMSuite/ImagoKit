@@ -267,18 +267,22 @@ Known differences from Atomap:
 |---|---|---|---|---|---|
 | GPA strain from two reflections of a lattice image (Hytch, Snoeck and Kilaas 1998) | present (0.8.0), checked on planted fields and on a simulated image with known atoms | `GeometricPhaseAnalysis.analyze`, `findReflections` | the planted field of `tools/gpa/planted.py` (no upstream package): 2x the plain-numpy selfcheck error per case (uniform 9.8e-4, bump 3.12e-3, bump_oblique 2.97e-3, perfect 1e-6), floor 1e-6, interior only | study | Float64 CPU only; measured errors equal the numpy GPA's (4.89e-4, 1.56e-3, 1.48e-3, 2.5e-11 at size 128); also held to a published simulated image whose atoms are known, see [Known strain](#known-strain); no recorded image with known strain yet |
 
-The image's mean is taken out before the transform (next minor). It holds no strain, but through a wide mask it added some: 1.0 % to both
-normal strains of the drawn cell below at a mask of 0.3 of the lattice spacing; without it the error there is 0.02 %. At the default mask, 0.2, the cell's numbers
-do not change.
+The undiffracted peak is taken out with the mask's own shape (next minor). The image's mean, and brightness that changes slowly, hold no
+strain, but through a wide mask they added some: 1.0 % to both normal strains of the drawn cell below at a mask of 0.3 of the lattice
+spacing; without the peak the error there is 0.02 %. At the default mask, 0.2, the cell's numbers do not change. Brightness that changes
+within a few lattice steps, an edge for example, still reaches through a wide mask. A reference window counts the pixels whose fringes are
+at least a hundredth as strong as its strongest (next minor), so vacuum in it does not set the strain; an edge of the crystal in it still
+does, by 1.5 % in the test's half-empty image.
 
 ### Known strain
 
-No public recorded image comes with a strain that was measured another way (searched 2026-11-24, ImagoKit#109, and 2026-12-29, ImagoKit#115). The
-nearest is a simulation: E. Christiansen, I. G. Ringdalen, R. Bjørge, C. D. Marioara and R. Holmestad, "Simulated STEM and HRTEM images of
-sheared β″ precipitates", Zenodo, 10.5281/zenodo.3694308, CC BY 4.0. It is a multislice (MULTEM, 200 kV) of a precipitate in aluminium
-that molecular dynamics had relaxed, so the matrix is strained by up to 4.7 %, and its file lists every atom. `tools/gpa/precipitate.py` takes from it the
-annular dark-field image (200 x 200 pixels of 0.162 Å), the places of all 1600 columns and the strain at 1262 aluminium columns, the affine map of
-their eight neighbours. `KnownStrainTests` and `KnownPlacesTests` hold the kit to it, each at about 1.5 times what was measured on 2026-12-29:
+No public recorded image comes with a strain that was measured another way (searched 2026-11-24, ImagoKit#109, and 2026-12-29,
+ImagoKit#115). The nearest is a simulation: E. Christiansen, I. G. Ringdalen, R. Bjørge, C. D. Marioara and R. Holmestad, "Simulated STEM
+and HRTEM images of sheared β″ precipitates", Zenodo, 10.5281/zenodo.3694308, CC BY 4.0. It is a multislice (MULTEM, 200 kV) of a
+precipitate in aluminium that molecular dynamics had relaxed, so the matrix is distorted by up to 4.7 % (strain up to 3.6 %), and its file
+lists every atom. `tools/gpa/precipitate.py` takes from it the annular dark-field image (200 x 200 pixels of 0.162 Å), the places of all
+1600 columns and the strain at 1262 aluminium columns, the affine map of their eight neighbours. `KnownStrainTests` and `KnownPlacesTests`
+hold the kit to it, each at 1.4 to 1.6 times what was measured on 2026-12-29:
 
 | What | Where | Columns | Root mean square error | Largest |
 |---|---|---|---|---|
@@ -294,10 +298,9 @@ their eight neighbours. `KnownStrainTests` and `KnownPlacesTests` hold the kit t
 | `GeometricPhaseAnalysis` on the published image | from 5 Å | 17 | 0.37 % | 0.72 % |
 | | 2 to 5 Å | 8 | 0.89 % | 1.5 % |
 
-All 225 columns that lie inside the image are found and none is found twice. Strains are in percent of length and the largest of the four components. Beside the precipitate the strain changes
-from one column to the next, and each method averages it over another area: GPA over about 1.6 Å (one sigma), four and eight neighbours over theirs.
-The simulated images of the same record in high-resolution TEM are no such truth: with a spherical aberration of 1 mm their fringes
-lie about 4 pm from the atoms far from the precipitate and 20 pm near it, so strain read from them is not the crystal's.
+All 225 columns that lie inside the image are found and none is found twice. The errors are those of the four components of the distortion:
+for GPA the worst component, for `ColumnStrain` all four together. Beside the precipitate the strain changes from one column to the next,
+and each method averages it over another area: GPA over about 1.6 Å (one sigma), four and eight neighbours over theirs.
 
 ## Known limits and decisions
 

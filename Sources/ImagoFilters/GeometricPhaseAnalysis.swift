@@ -9,7 +9,8 @@
 //  matrix whose rows are g1, g2, and D_ij = du_i / dr_j. D is returned; strain is its symmetric part, rotation
 //  (D_rc - D_cr) / 2 its antisymmetric part (small-deformation form, no second order terms).
 //
-//  Steps per reflection: FFT (FFTSurface, Float64) without the image's mean, Gaussian mask centred on +g (isotropic, sigma in cycles per pixel),
+//  Steps per reflection: FFT (FFTSurface, Float64), Gaussian mask centred on +g (isotropic, sigma in cycles per pixel),
+//  less the undiffracted peak (the same Gaussian about the origin taken out: the image's mean and slow changes of brightness hold no strain),
 //  inverse FFT, multiplication by exp(-2 pi i g . r) (the perfect carrier), phase gradient without unwrapping,
 //  Im(conj(H) grad H) / |H|^2, with grad by central differences (one-sided on the frame edge, as numpy.gradient).
 //  The mask distance is measured on the signed frequency axis (no periodic aliasing). Everything is Float64 on the CPU,
@@ -39,7 +40,8 @@ public nonisolated enum GeometricPhaseAnalysisError: Error, Equatable, Sendable 
 }
 
 public nonisolated enum GeometricPhaseAnalysis {
-    /// A rows x columns window of the image whose mean distortion is taken as zero (the usual GPA reference).
+    /// A rows x columns window of the image whose mean distortion is taken as zero (the usual GPA reference). Pixels whose fringes are below a
+    /// hundredth of the window's strongest do not count: they are vacuum.
     public nonisolated struct ReferenceWindow: Sendable, Equatable {
         public var rows: Range<Int>
         public var columns: Range<Int>
@@ -87,7 +89,8 @@ public nonisolated enum GeometricPhaseAnalysis {
     ///   - g1, g2: reflections (g_row, g_col) in cycles per pixel, non-collinear, each component inside (-0.5, 0.5).
     ///   - sigmaInLatticeUnits: mask sigma as a multiple of min(|g1|, |g2|); default `defaultSigmaInLatticeUnits`.
     ///   - reference: optional window whose mean D is subtracted from D before strain and rotation are formed.
-    /// Pixels where the filtered amplitude is below 1e-10 of its maximum have no phase; D there is NaN.
+    /// Pixels where the filtered amplitude is below 1e-10 of its maximum, or below 1e-12 of the image's largest value, have no phase; D there
+    /// is NaN. Beside an edge of the lattice, about 1 / sigma wide, D is the edge's and not the crystal's: keep a reference window away from it.
     public static func analyze(_ image: [Double], rows: Int, columns: Int,
                                g1: (row: Double, column: Double), g2: (row: Double, column: Double),
                                sigmaInLatticeUnits: Double = defaultSigmaInLatticeUnits,
@@ -111,13 +114,13 @@ public nonisolated enum GeometricPhaseAnalysis {
         let sigma = sigmaInLatticeUnits * min(n1, n2)
         let count = rows * columns
 
-        var spectrum: ComplexImage<Double>
+        let spectrum: ComplexImage<Double>
         do { spectrum = try FFTSurface.fft2(ComplexImage(rows: rows, columns: columns, real: image)) } catch { throw E.fftSetup }
-        // The image's mean holds no phase, but it is the strongest term by far: a wide mask let enough of it by to read as 1 % of strain.
-        spectrum.re[0] = 0; spectrum.im[0] = 0
 
         let fr = (0..<rows).map { FFT2DDouble.fftfreq($0, rows) }
         let fc = (0..<columns).map { FFT2DDouble.fftfreq($0, columns) }
+        // What the FFT's rounding leaves of an image without fringes is no phase either.
+        let rounding = 1e-12 * (image.lazy.map(abs).max() ?? 0)
 
         var phases: [[Double]] = [], amps: [[Double]] = [], grads: [(r: [Double], c: [Double])] = []
         for g in [g1, g2] {
@@ -129,7 +132,9 @@ public nonisolated enum GeometricPhaseAnalysis {
                 let dr = fr[i] - g.row
                 for j in 0..<columns {
                     let dc = fc[j] - g.column
-                    let exponent = -(dr * dr + dc * dc) * inv2s2, m = exp(exponent)
+                    let exponent = -(dr * dr + dc * dc) * inv2s2, centre = -(fr[i] * fr[i] + fc[j] * fc[j]) * inv2s2
+                    // -expm1 is 1 - exp, exact near the origin too.
+                    let m = -exp(exponent) * expm1(centre)
                     mre[i * columns + j] = spectrum.re[i * columns + j] * m
                     mim[i * columns + j] = spectrum.im[i * columns + j] * m
                 }
@@ -148,7 +153,7 @@ public nonisolated enum GeometricPhaseAnalysis {
             let amp = (0..<count).map { (hr[$0] * hr[$0] + hi[$0] * hi[$0]).squareRoot() }
             phases.append((0..<count).map { atan2(hi[$0], hr[$0]) })
             let top = amp.max() ?? 0
-            let floor = 1e-20 * top * top
+            let floor = max(1e-20 * top * top, rounding * rounding)
             let drr = gradient(hr, rows: rows, columns: columns, axis: 0), dri = gradient(hi, rows: rows, columns: columns, axis: 0)
             let dcr = gradient(hr, rows: rows, columns: columns, axis: 1), dci = gradient(hi, rows: rows, columns: columns, axis: 1)
             var gr = [Double](repeating: 0, count: count), gc = gr
@@ -175,10 +180,20 @@ public nonisolated enum GeometricPhaseAnalysis {
         }
         var off = (dRR: 0.0, dRC: 0.0, dCR: 0.0, dCC: 0.0)
         if let w = reference {
-            // The mean over the window's pixels that have a phase (a vacuum corner holds NaN); none finite is a refusal.
+            // The mean over the window's pixels that show the lattice: both fringes at least a hundredth as strong as the window's strongest. A
+            // vacuum corner holds NaN or the phase of noise, which would outweigh the crystal. No such pixel is a refusal.
+            func strongest(_ amplitude: [Double]) -> Double {
+                var top = 0.0
+                for i in w.rows { for j in w.columns { top = max(top, amplitude[i * columns + j]) } }
+                return top
+            }
+            let least = (0.01 * strongest(amps[0]), 0.01 * strongest(amps[1]))
             func mean(_ a: [Double]) -> Double? {
                 var s = 0.0, k = 0
-                for i in w.rows { for j in w.columns where a[i * columns + j].isFinite { s += a[i * columns + j]; k += 1 } }
+                for i in w.rows {
+                    for p in (i * columns + w.columns.lowerBound)..<(i * columns + w.columns.upperBound)
+                    where a[p].isFinite && amps[0][p] >= least.0 && amps[1][p] >= least.1 { s += a[p]; k += 1 }
+                }
                 return k > 0 ? s / Double(k) : nil
             }
             guard let mrr = mean(dRR), let mrc = mean(dRC), let mcr = mean(dCR), let mcc = mean(dCC) else { throw E.invalidReferenceWindow }
