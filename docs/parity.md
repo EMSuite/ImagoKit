@@ -267,12 +267,13 @@ Known differences from Atomap:
 |---|---|---|---|---|---|
 | GPA strain from two reflections of a lattice image (Hytch, Snoeck and Kilaas 1998) | present (0.8.0), checked on planted fields and on a simulated image with known atoms | `GeometricPhaseAnalysis.analyze`, `findReflections` | the planted field of `tools/gpa/planted.py` (no upstream package): 2x the plain-numpy selfcheck error per case (uniform 9.8e-4, bump 3.12e-3, bump_oblique 2.97e-3, perfect 1e-6), floor 1e-6, interior only | study | Float64 CPU only; measured errors equal the numpy GPA's (4.89e-4, 1.56e-3, 1.48e-3, 2.5e-11 at size 128); also held to a published simulated image whose atoms are known, see [Known strain](#known-strain); no recorded image with known strain yet |
 
-The undiffracted peak is taken out with the mask's own shape (next minor). The image's mean, and brightness that changes slowly, hold no
-strain, but through a wide mask they added some: 1.0 % to both normal strains of the drawn cell below at a mask of 0.3 of the lattice
-spacing; without the peak the error there is 0.02 %. At the default mask, 0.2, the cell's numbers do not change. Brightness that changes
-within a few lattice steps, an edge for example, still reaches through a wide mask. A reference window counts the pixels whose fringes are
-at least a hundredth as strong as its strongest (next minor), so vacuum in it does not set the strain; an edge of the crystal in it still
-does, by 1.5 % in the test's half-empty image.
+The undiffracted peak is taken out with the mask's own shape (next minor). The image's mean, and brightness that changes slowly, are no
+fringes, but through a wide mask they read as strain: 1.0 % on both normal strains of the drawn cell below at a mask of 0.3 of the lattice
+spacing; without the peak the error there is 0.02 %. Some of a varying brightness still reaches through: a hump ten times as bright as the
+fringes, with a standard deviation of 2.5 lattice steps, now adds up to 0.8 % at 0.3, 4.8 % at 0.4 and 14 % at 0.5 (19.5 % and far more before). At
+the default mask, 0.2, the cell's numbers do not change. A reference window counts the pixels whose fringes are at least a tenth as strong
+as its 90th percentile (next minor), so neither vacuum with its noise nor a saturated pixel sets the strain; an edge of the crystal in the
+window still does, by about 1.5 % in the test's half-empty image.
 
 ### Known strain
 

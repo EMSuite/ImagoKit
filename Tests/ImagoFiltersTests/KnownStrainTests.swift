@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import ImagoCore
 import ImagoKitTestSupport
 import Testing
 @testable import ImagoFilters
@@ -76,7 +77,8 @@ import Testing
         }
     }
 
-    /// A brightness that changes slowly, ten times the fringes, adds next to none: a thicker middle, contamination. It added 19 % before.
+    /// A brightness that changes slowly, ten times the fringes, adds under 1 % at this mask: a thicker middle, contamination. It
+    /// added 19 % before.
     @Test func aSlowChangeOfBrightnessIsHardlyStrain() throws {
         let p = PlantedLattice("perfect"), centre = Double(p.n - 1) / 2
         let image = p.image.enumerated().map { (k, value) -> Double in
@@ -113,5 +115,32 @@ import Testing
         #expect(throws: GeometricPhaseAnalysisError.invalidReferenceWindow) {
             try GPA.analyze(flat, rows: n, columns: n, g1: (0, 0.125), g2: (0.125, 0), reference: .init(rows: 0..<n, columns: 0..<n))
         }
+    }
+
+    /// What a recorded image has in its reference window: noise in the vacuum beside the crystal, or a saturated pixel. The lattice is 2 % off
+    /// the reflections, so noise, whose mean distortion is none, would show.
+    @Test(arguments: ["noisy vacuum", "spike"]) func theReferenceIsTheCrystals(_ disturbance: String) throws {
+        let n = 256, g = 0.25, lattice = g / 1.02, grains = noise(n, n, seed: 3).pixels
+        var image = (0..<(n * n)).map { (k: Int) -> Double in
+            let row = Double(k / n), column = Double(k % n)
+            let fringes = cos(2 * Double.pi * lattice * row) + cos(2 * Double.pi * lattice * column)
+            // Even noise from 0 to 100, in units of its standard deviation, is a third of the fringes' amplitude.
+            let grain = (Double(grains[k]) - 50) / 28.9 * 3.3
+            if disturbance == "spike" { return 1000 + 10 * fringes }
+            return column < 128 ? 1000 + 10 * fringes + grain : grain
+        }
+        if disturbance == "spike" { image[120 * n + 130] = 65535 }
+        let quarter = GPA.ReferenceWindow(rows: 64..<192, columns: disturbance == "spike" ? 64..<192 : 20..<230)
+        let result = try GPA.analyze(image, rows: n, columns: n, g1: (0, g), g2: (g, 0), reference: quarter)
+        print("GPA reference, \(disturbance): \(result.referenceOffset)")
+        // GPA writes the strain of a lattice 1.02 times longer as 1 - 1 / 1.02.
+        #expect(abs(result.referenceOffset.dRR - 0.0196) <= 1e-3)
+    }
+
+    /// The amplitude is half the fringe's, whatever the mask, until it reaches the next reflection (0.5).
+    @Test(arguments: [0.2, 0.3, 0.4]) func theAmplitudeIsTheFringes(sigma: Double) throws {
+        let p = PlantedLattice("perfect"), middle = p.n / 2 * p.n + p.n / 2
+        let result = try GPA.analyze(p.image, rows: p.n, columns: p.n, g1: p.g1, g2: p.g2, sigmaInLatticeUnits: sigma)
+        #expect(abs(result.amplitude1[middle] - 0.5) <= 3e-3 && abs(result.amplitude2[middle] - 0.5) <= 3e-3)
     }
 }

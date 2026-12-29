@@ -10,7 +10,7 @@
 //  (D_rc - D_cr) / 2 its antisymmetric part (small-deformation form, no second order terms).
 //
 //  Steps per reflection: FFT (FFTSurface, Float64), Gaussian mask centred on +g (isotropic, sigma in cycles per pixel),
-//  less the undiffracted peak (the same Gaussian about the origin taken out: the image's mean and slow changes of brightness hold no strain),
+//  less the undiffracted peak (the same Gaussian about the origin taken out: the image's mean and slow changes of brightness are no fringes),
 //  inverse FFT, multiplication by exp(-2 pi i g . r) (the perfect carrier), phase gradient without unwrapping,
 //  Im(conj(H) grad H) / |H|^2, with grad by central differences (one-sided on the frame edge, as numpy.gradient).
 //  The mask distance is measured on the signed frequency axis (no periodic aliasing). Everything is Float64 on the CPU,
@@ -31,7 +31,7 @@ public nonisolated enum GeometricPhaseAnalysisError: Error, Equatable, Sendable 
     case reflectionOutsideNyquist
     /// The mask sigma is not a positive finite number.
     case nonPositiveSigma
-    /// The reference window is empty or leaves the image.
+    /// The reference window is empty, leaves the image, or shows no lattice.
     case invalidReferenceWindow
     /// The FFT could not be set up.
     case fftSetup
@@ -40,8 +40,8 @@ public nonisolated enum GeometricPhaseAnalysisError: Error, Equatable, Sendable 
 }
 
 public nonisolated enum GeometricPhaseAnalysis {
-    /// A rows x columns window of the image whose mean distortion is taken as zero (the usual GPA reference). Pixels whose fringes are below a
-    /// hundredth of the window's strongest do not count: they are vacuum.
+    /// A rows x columns window of the image whose mean distortion is taken as zero (the usual GPA reference). Pixels whose fringes are weaker than
+    /// a tenth of what the window usually shows (its 90th percentile) do not count, which leaves out vacuum with its noise.
     public nonisolated struct ReferenceWindow: Sendable, Equatable {
         public var rows: Range<Int>
         public var columns: Range<Int>
@@ -89,7 +89,7 @@ public nonisolated enum GeometricPhaseAnalysis {
     ///   - g1, g2: reflections (g_row, g_col) in cycles per pixel, non-collinear, each component inside (-0.5, 0.5).
     ///   - sigmaInLatticeUnits: mask sigma as a multiple of min(|g1|, |g2|); default `defaultSigmaInLatticeUnits`.
     ///   - reference: optional window whose mean D is subtracted from D before strain and rotation are formed.
-    /// Pixels where the filtered amplitude is below 1e-10 of its maximum, or below 1e-12 of the image's largest value, have no phase; D there
+    /// Pixels where the filtered amplitude is below 1e-10 of its maximum, or below 1e-12 of the image's largest absolute value, have no phase; D there
     /// is NaN. Beside an edge of the lattice, about 1 / sigma wide, D is the edge's and not the crystal's: keep a reference window away from it.
     public static func analyze(_ image: [Double], rows: Int, columns: Int,
                                g1: (row: Double, column: Double), g2: (row: Double, column: Double),
@@ -128,13 +128,15 @@ public nonisolated enum GeometricPhaseAnalysis {
             try Task.checkCancellation()
             var mre = [Double](repeating: 0, count: count), mim = mre
             let inv2s2 = 1 / (2 * sigma * sigma)
+            // The mask is 1 at g, as without the peak taken out, so the amplitude stays the fringe's.
+            let scale = -1 / expm1(-(g.row * g.row + g.column * g.column) * inv2s2)
             for i in 0..<rows {
                 let dr = fr[i] - g.row
                 for j in 0..<columns {
                     let dc = fc[j] - g.column
                     let exponent = -(dr * dr + dc * dc) * inv2s2, centre = -(fr[i] * fr[i] + fc[j] * fc[j]) * inv2s2
                     // -expm1 is 1 - exp, exact near the origin too.
-                    let m = -exp(exponent) * expm1(centre)
+                    let m = -scale * exp(exponent) * expm1(centre)
                     mre[i * columns + j] = spectrum.re[i * columns + j] * m
                     mim[i * columns + j] = spectrum.im[i * columns + j] * m
                 }
@@ -180,14 +182,9 @@ public nonisolated enum GeometricPhaseAnalysis {
         }
         var off = (dRR: 0.0, dRC: 0.0, dCR: 0.0, dCC: 0.0)
         if let w = reference {
-            // The mean over the window's pixels that show the lattice: both fringes at least a hundredth as strong as the window's strongest. A
-            // vacuum corner holds NaN or the phase of noise, which would outweigh the crystal. No such pixel is a refusal.
-            func strongest(_ amplitude: [Double]) -> Double {
-                var top = 0.0
-                for i in w.rows { for j in w.columns { top = max(top, amplitude[i * columns + j]) } }
-                return top
-            }
-            let least = (0.01 * strongest(amps[0]), 0.01 * strongest(amps[1]))
+            // The mean over the window's pixels that show the lattice: both fringes at least a tenth as strong as in most of the window. Vacuum
+            // holds NaN or the phase of noise, which would outweigh the crystal. No such pixel is a refusal.
+            let least = (0.1 * usualAmplitude(amps[0], in: w, columns: columns), 0.1 * usualAmplitude(amps[1], in: w, columns: columns))
             func mean(_ a: [Double]) -> Double? {
                 var s = 0.0, k = 0
                 for i in w.rows {
@@ -204,6 +201,18 @@ public nonisolated enum GeometricPhaseAnalysis {
                       strainRR: dRR, strainCC: dCC, strainRC: (0..<count).map { 0.5 * (dRC[$0] + dCR[$0]) },
                       rotation: (0..<count).map { 0.5 * (dRC[$0] - dCR[$0]) },
                       phase1: phases[0], phase2: phases[1], amplitude1: amps[0], amplitude2: amps[1], referenceOffset: off)
+    }
+
+    /// The 90th percentile of the amplitude in the window, from at most about 65,000 of its pixels. Not the largest: a spike of the camera
+    /// can be a hundred times stronger than the lattice.
+    private static func usualAmplitude(_ amplitude: [Double], in window: ReferenceWindow, columns: Int) -> Double {
+        let step = max(1, Int((Double(window.rows.count) * Double(window.columns.count) / 65_536).squareRoot().rounded(.up)))
+        var sample: [Double] = []
+        for i in stride(from: window.rows.lowerBound, to: window.rows.upperBound, by: step) {
+            for j in stride(from: window.columns.lowerBound, to: window.columns.upperBound, by: step) { sample.append(amplitude[i * columns + j]) }
+        }
+        sample.sort()
+        return sample.isEmpty ? 0 : sample[(sample.count - 1) * 9 / 10]
     }
 
     /// `numpy.gradient` along one axis, unit spacing: central differences inside, one-sided on the two edges.
