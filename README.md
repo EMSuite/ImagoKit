@@ -35,11 +35,11 @@ package is built and tested on macOS only. Linux is not supported yet.
 | `ImagoFilters` | `Thresholding`: Otsu, Li, Yen, triangle, mean, ISODATA, local, hysteresis | `skimage.filters` | 0.7.0 |
 | `ImagoCore` | `BinaryMorphology`, labelled `ObjectStatistics` (sums, extrema, centre of mass, areal density, `N_V`), `Segmentation.regionProperties` (perimeter, Feret, solidity, Euler number, intensity) | `scipy.ndimage`, `skimage.measure.regionprops` | 0.7.0 |
 | `ImagoCore` | `DistanceTransform`, `Segmentation.watershed` and `markers`, `RollingBall` | `scipy.ndimage.distance_transform_edt`, `skimage.segmentation.watershed`, `skimage.restoration.rolling_ball` | 0.8.0 |
-| `ImagoFilters` | `Denoise` (total variation by Chambolle and Bregman, non-local means); `GeometricPhaseAnalysis` (GPA strain; planted truth only, not validated on real data) | `skimage.restoration`; planted lattices | 0.8.0 |
+| `ImagoFilters` | `Denoise` (total variation by Chambolle and Bregman, non-local means); `GeometricPhaseAnalysis` (GPA strain; checked on planted lattices and a simulated image with known atoms, not on a recorded one) | `skimage.restoration`; planted lattices | 0.8.0 |
 | `ImagoAlignment` | `ImageResampling`: `zoom` and `rotate` (2D, orders 0 to 5) | `scipy.ndimage.zoom`, `rotate` | 0.8.0 |
 | `ImagoFFT` / `ImagoCore` | 1D `rfft`/`irfft`; a real-input 2D path and a mixed-radix Float64 plan (speed; same numbers) | `numpy.fft` | 0.8.0 |
 | `ImagoFilters` | `FFTFilter` (an image filtered through its FFT by a transfer function, or by a kernel through the padded FFT, rescaled to its integer type) and `AdaptiveHistogramEqualization` (CLAHE), for 8-bit and 16-bit images | `kikuchipy.signals.EBSD.fft_filter` and `adaptive_histogram_equalization` (kikuchipy 0.13.1), `skimage.exposure.equalize_adapthist` | next minor |
-| `ImagoColumns` | atom columns: `ColumnFinder` (with a separation suggested from the image), `ColumnRefinement` (centre of mass, 2D Gaussian fits, dumbbells), `ColumnModel` (an image without the fitted columns), `ColumnPlanes` (atomic planes and their distances), `ColumnStrain` (strain, rotation and sublattice shifts from the positions), `ColumnScatter` (how well positions repeat) | Atomap 0.4.2; strain: planted lattices | next minor |
+| `ImagoColumns` | atom columns: `ColumnFinder` (with a separation suggested from the image), `ColumnRefinement` (centre of mass, 2D Gaussian fits, dumbbells), `ColumnModel` (an image without the fitted columns), `ColumnPlanes` (atomic planes and their distances), `ColumnStrain` (strain, rotation and sublattice shifts from the positions), `ColumnScatter` (how well positions repeat) | Atomap 0.4.2; strain: planted lattices and known atom positions | next minor |
 
 `docs/benchmarks.md` has the timings against the Python packages. Open work is in the [issues](https://github.com/EMSuite/ImagoKit/issues).
 
@@ -171,7 +171,7 @@ let cleaned = try BinaryMorphology.opening(foreground, width: n, height: n)
 print("background at a corner:", background[0], "; mask pixels before and after the opening:",
       foreground.filter { $0 }.count, cleaned.filter { $0 }.count)
 
-// GPA strain of the lattice image from its two strongest reflections (planted truth only; not validated on real data).
+// GPA strain of the lattice image from its two strongest reflections (checked on simulated images; not on a recorded one).
 let lattice = pixels.map(Double.init)
 let reflections = try GeometricPhaseAnalysis.findReflections(lattice, rows: n, columns: n)
 let strain = try GeometricPhaseAnalysis.analyze(lattice, rows: n, columns: n, g1: reflections.g1, g2: reflections.g2)

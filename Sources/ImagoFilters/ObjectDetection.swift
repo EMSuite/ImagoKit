@@ -29,9 +29,10 @@
 //       is a disc's own edge, but only 0.87 of a sphere's radius.
 //  An uneven background is a choice of the caller (`unevenBackground`), as in ImageJ and ParticleSpy: then each picture is first levelled
 //  by a surface of second order and the median of its surroundings, at the scale that gives the sharpest outlines. Objects wider than about
-//  twice that scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background. The rate holds on a
-//  background that changes slowly against that scale (a slope, a bowl, a lens's fall-off); a high hump gives a few false objects more, and
-//  a step, or a wave shorter than about nine times the finest scale, always some, large and faint.
+//  twice that scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background. The rate holds on a slope, a
+//  bowl and a lens's fall-off. It does not hold on a background that goes up and down within the picture: a wave with a period under about
+//  1.4 times the shorter side, a high hump in a large picture, and a step leave large, faint objects, because the coarsest scale does not
+//  follow them. They take the place of real objects when those are few and weak. Keep objects to about 30 % of the area with this setting.
 //
 //  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Strongly skewed,
 //  correlated noise is found as objects: the speckle of a dark-field picture of an amorphous film always, the sum of ten such pictures at

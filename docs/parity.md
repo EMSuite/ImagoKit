@@ -202,7 +202,7 @@ measured bounds the app set (D-SEM-18's one-grey-level rule).
 | spot spacing d = 1/\|q\| and the angle between two spots | done | planted lattices, closed forms |
 | masked inverse FFT (Bragg filter) | done | NumPy's `ifft2(ifftshift(fftshift(fft2(x)) · M))` and a planted two-lattice image |
 | HRTEM ABSF and Wiener filters (Kilaas 1998, Mitchell's script) | done | a float64 NumPy/SciPy reading of the same steps; never compared with DigitalMicrograph |
-| GPA strain (Hÿtch, Snoeck and Kilaas 1998) | done (0.8.0), checked on planted fields only | `GeometricPhaseAnalysis`; planted strain fields (see the GPA row above) |
+| GPA strain (Hÿtch, Snoeck and Kilaas 1998) | done (0.8.0), checked on planted fields and on a simulated image with known atoms | `GeometricPhaseAnalysis` (see the GPA rows below) |
 | objects of a micrograph above its noise: side, smoothing, limit and outline from the picture itself (noise limit: Worsley et al. 1992, J. Cereb. Blood Flow Metab. 12, 900; its t field, Worsley 1994, Adv. Appl. Probab. 26, 13; skewness by Cornish and Fisher 1938, Rev. Inst. Int. Stat. 5, 307) | done (unreleased) | `ObjectDetection.find`: a second writing on SciPy (`tools/noise-limits/reference.py`): choices exact, levels to float32 rtol 1e-5, masks to 2 of 25,600 pixels. How well it finds real particles: "Noise limits on public pictures" below |
 | touching objects separated at a neck: distance-map watershed, basins joined again unless the neck is under 0.9 of the smaller half-width and 1.5 pixels narrower | done (unreleased) | `ObjectDetection.separate`: the same second writing, counts and areas exact; planted rectangles and needles stay whole, needles with an outline rough by 0.6 pixels in 113 of 120 |
 | spots of a power spectrum above its noise (exponential law of a noise bin's power, Welch 1967, IEEE Trans. Audio Electroacoust. 15, 70; F law of a ratio of two means) | done (unreleased) | `SpectrumSpots.find`: the same second writing, places exact, numbers to rtol 1e-7; the F law to `scipy.stats.f.sf` |
@@ -225,7 +225,7 @@ as its introduction tutorial runs it. Rows are not in the totals at the top, whi
 | `construct_zone_axes`, `find_missing_atoms_from_zone_vector`, `get_atom_distance_list_from_zone_vector` | present (next minor) | `ColumnPlanes.directions`, `positionsBetween`, `columnDistances` | exact vectors and planes | study | `extend_outer_edges`, zone-axis names absent |
 | `get_monolayer_distance_list_from_zone_vector` | present (next minor), registered deviation | `ColumnPlanes.planeDistances` | within Atomap's sampling, see below | study | exact distance; Atomap's is read off samples (see below) |
 | `get_polarization_from_second_sublattice` | present (next minor) | `ColumnStrain.shifts` | 1e-9 pixel | study | the opposite sign: from the cell's middle to the column |
-| strain and rotation from the positions (no counterpart in Atomap; peak pairs, Galindo et al., Ultramicroscopy 107 (2007) 1186) | present (next minor), checked on planted fields only | `ColumnStrain.values` | a planted strained lattice: 1e-4 | study | GPA's conventions, Lagrangian |
+| strain and rotation from the positions (no counterpart in Atomap; peak pairs, Galindo et al., Ultramicroscopy 107 (2007) 1186) | present (next minor), checked on planted fields and on known atom places | `ColumnStrain.values` | a planted strained lattice: 1e-4; known atom places: see [Known strain](#known-strain) | study | GPA's conventions, Lagrangian |
 | how well positions repeat; the mean of a value along each plane (no counterpart in Atomap) | present (next minor), checked on planted scatter only | `ColumnScatter.value`, `ColumnPlanes.means` | planted scatter: 8 % (sampling error of about 1700 values) | study | see below |
 | `pca` denoising before finding, dumbbell pairing, Voronoi intensities, scan-distortion estimate, line profiles and maps | missing | | | useful | |
 
@@ -268,7 +268,44 @@ Known differences from Atomap:
 
 | Function or option group | State | Kit symbol | Counterpart tolerance (source) | Priority | Notes |
 |---|---|---|---|---|---|
-| GPA strain from two reflections of a lattice image (Hytch, Snoeck and Kilaas 1998) | present, checked on planted fields only (0.8.0) | `GeometricPhaseAnalysis.analyze`, `findReflections` | the planted field of `tools/gpa/planted.py` (no upstream package): 2x the plain-numpy selfcheck error per case (uniform 9.8e-4, bump 3.12e-3, bump_oblique 2.97e-3, perfect 1e-6), floor 1e-6, interior only | study | Float64 CPU only; measured errors equal the numpy GPA's (4.89e-4, 1.56e-3, 1.48e-3, 2.5e-11 at size 128); checked on planted fields only: no public lattice image with a stated strain and an open licence was found (searched 2026-11-24, ImagoKit#109); the wording changes when one passes |
+| GPA strain from two reflections of a lattice image (Hytch, Snoeck and Kilaas 1998) | present (0.8.0), checked on planted fields and on a simulated image with known atoms | `GeometricPhaseAnalysis.analyze`, `findReflections` | the planted field of `tools/gpa/planted.py` (no upstream package): 2x the plain-numpy selfcheck error per case (uniform 9.8e-4, bump 3.12e-3, bump_oblique 2.97e-3, perfect 1e-6), floor 1e-6, interior only | study | Float64 CPU only; measured errors equal the numpy GPA's (4.89e-4, 1.56e-3, 1.48e-3, 2.5e-11 at size 128); also held to a published simulated image whose atoms are known, see [Known strain](#known-strain); no recorded image with known strain yet |
+
+The undiffracted peak is taken out with the mask's own shape (next minor). The image's mean, and brightness that changes slowly, are no
+fringes, but through a wide mask they read as strain: 1.0 % on both normal strains of the drawn cell below at a mask of 0.3 of the lattice
+spacing; without the peak the error there is 0.02 %. Some of a varying brightness still reaches through: a hump ten times as bright as the
+fringes, with a standard deviation of 2.5 lattice steps, now adds up to 0.8 % at 0.3, 4.8 % at 0.4 and 14 % at 0.5 (19.5 % and far more
+before). At the default mask, 0.2, the cell's numbers do not change. A reference window counts the pixels whose fringes are at least a tenth
+as strong as its 75th percentile (next minor), so vacuum with its noise does not set the strain while it fills less than three quarters of
+the window, nor does a saturated pixel in a window well over 1 / sigma pixels wide (40 at a fringe of 8 pixels and the default mask); an
+edge of the crystal in the window still does, by about 1.5 % in the test's half-empty image.
+
+### Known strain
+
+No public recorded image comes with a strain that was measured another way (searched 2026-11-24, ImagoKit#109, and 2026-12-29,
+ImagoKit#115). The nearest is a simulation: E. Christiansen, I. G. Ringdalen, R. Bjørge, C. D. Marioara and R. Holmestad, "Simulated STEM
+and HRTEM images of sheared β″ precipitates", Zenodo, 10.5281/zenodo.3694308, CC BY 4.0. It is a multislice (MULTEM, 200 kV) of a
+precipitate in aluminium that molecular dynamics had relaxed, so the matrix is distorted by up to 4.7 % (strain up to 3.6 %), and its file
+lists every atom. `tools/gpa/precipitate.py` takes from it the annular dark-field image (200 x 200 pixels of 0.162 Å), the places of all
+1600 columns and the strain at 1262 aluminium columns, the affine map of their eight neighbours. `KnownStrainTests` and `KnownPlacesTests`
+hold the kit to it, each at 1.4 to 1.6 times what was measured on 2026-12-29:
+
+| What | Where | Columns | Root mean square error | Largest |
+|---|---|---|---|---|
+| `ColumnFinder`, `ColumnRefinement`: places in the published image | aluminium | 117 | 0.7 pm in x and y | |
+| | silicon | 48 | 0.7 pm | |
+| | magnesium | 60 | 1.3 pm | 4.1 pm of all, in the plane |
+| `ColumnStrain` from the fitted places, against the known places by the same four neighbours | the matrix in the image | 30 | 0.23 % | 0.73 % |
+| `ColumnStrain` from the known places, against the map of eight neighbours | from 10 Å from the precipitate | 1050 | 0.012 % | 0.13 % |
+| | 3 to 10 Å | 212 | 0.51 % | 2.3 % |
+| `GeometricPhaseAnalysis` on the cell drawn from the known places, 512 x 512 | from 10 Å | 902 | 0.006 % | 0.05 % |
+| | 6 to 10 Å | 138 | 0.13 % | 0.57 % |
+| | 3 to 6 Å | 74 | 0.56 % | 1.6 % |
+| `GeometricPhaseAnalysis` on the published image | from 5 Å | 17 | 0.37 % | 0.72 % |
+| | 2 to 5 Å | 8 | 0.89 % | 1.5 % |
+
+All 225 columns that lie inside the image are found and none is found twice. The errors are those of the four components of the distortion:
+for GPA the worst component, for `ColumnStrain` all four together. Beside the precipitate the strain changes from one column to the next,
+and each method averages it over another area: GPA over about 1.6 Å (one sigma), four and eight neighbours over theirs.
 
 ## Noise limits on public pictures
 
@@ -298,10 +335,23 @@ ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, e
   picture of an amorphous film gave objects in 100 of 100 pictures, the sum of three such pictures in 24, of ten in 2; counts of 0.02 a
   pixel, smoothed before, in 22 of 100.
 - **An uneven background** (`unevenBackground`), noise alone, 200 pictures of 256 x 256 at a stated 5 in 100: an object in 8 when flat, 8 on a
-  ramp of 5 noise units, 8 on a bowl 8 units deep, 7 and 9 on a lens's cos⁴ fall-off (corners 6 and 12 units lower), 3 on a wave of ±5
-  units with a period of 142 pixels. A hump 10 units high off the centre is a little too much: 15 there, and at a stated 1 in 100 it gave
-  7 of 200, and 4 of 60 at 512 x 512. A step always leaves a false object (40 of 40). Offsets for each scan line as strong as the noise
-  gave an object in 37 of 200 without levelling, about as many with it.
+  ramp of 5 noise units, 8 on a bowl 8 units deep, 7 and 9 on a lens's cos⁴ fall-off (corners 6 and 12 units lower). Offsets for each scan
+  line as strong as the noise gave an object in 37 of 200 without levelling, about as many with it.
+- **A background that goes up and down within the picture breaks the rate**, the more the larger the picture, because its coarsest scale (a
+  sixteenth of the shorter side) does not follow it and wins with large, faint patches. Noise alone at a stated 1 in 100, a wave of ±5 noise
+  units in any direction, by its period over the picture's side: pictures with an object, and the median share of the picture it covers there:
+
+  | Picture | 0.4 | 0.55 | 0.75 | 1.0 | 1.4 | 2.0 |
+  |---|---|---|---|---|---|---|
+  | 256 x 256 | 40 of 40, 13 % | 1 of 40 | 1 of 40 | 1 of 40 | 0 of 40 | 0 of 40 |
+  | 512 x 512 | 24 of 24, 17 % | 20 of 24, 5 % | 12 of 24, 2 % | 3 of 24 | 0 of 24 | 0 of 24 |
+  | 1024 x 1024 | 8 of 8, 18 % | 8 of 8, 14 % | 8 of 8, 11 % | 1 of 8, 2 % | 0 of 8 | 0 of 8 |
+
+  A hump 10 units high off the centre gave an object in 7 of 200 pictures at 256 x 256, 4 of 60 at 512 x 512 and 12 of 20 at 1024 x 1024; a
+  step in 40 of 40. Few, weak objects are lost beside such patches: of four discs of radius 5 and height 3 in 512 x 512 on a wave of period
+  200, none of 24 in six pictures (counted by the reviewer of ImagoKit#132). Many or higher ones win, and the patches do not appear.
+- **Crowded pictures with `unevenBackground`:** up to 30 % of the area nothing was lost (discs of radius 6 to 12, height 3 and 4, 512 x 512);
+  at 37 % 1,393 of 1,764 discs of radius 8 and height 3 were found and 1,751 at height 4, against all without the setting.
 - **Precipitates:** no public picture with hand outlines was at hand; the shapes above are planted ones.
 - **Weak phase contrast is not found.** CdSe at this dose has almost no mean contrast against carbon, only fringes: mostly nothing is
   reported. For the same reason about a quarter of the gold patches give nothing, and a gold particle is often outlined in part or in pieces.
