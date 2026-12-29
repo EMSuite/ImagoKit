@@ -207,10 +207,12 @@ def find(im, side=None, sigma=None, uneven=False, rate=0.01, least_height=0.5):
     if best is None:
         return None
     best["mask"], tall = redrawn(im, best, grounds, least)
-    # Objects far less high than the typical one (the median over the objects' area) are counted, not returned.
+    # Objects far less high than the typical ones (those that reach half the contrast, as in `attempt`) are counted, not returned: faint
+    # wrinkles may cover more area than the particles.
     lab = label(best["mask"], connectivity=2)
     height = np.append(0, ndi.median(tall, lab, np.arange(1, lab.max() + 1)))
-    kept = height >= least_height * float(np.median(tall[best["mask"]]))
+    high = best["mask"] & (height[lab] >= best["contrast"] / 2)
+    kept = height >= least_height * float(np.median(tall[high if high.any() else best["mask"]]))
     kept[0] = False
     best["weaker"] = int((~kept[1:]).sum())
     best["mask"] = kept[lab]

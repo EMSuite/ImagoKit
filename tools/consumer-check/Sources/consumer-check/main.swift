@@ -328,7 +328,7 @@ check(squareFootprint != nil && (try? PeakLocalMax.find(peakImage, rows: 7, colu
 check((try? PeakLocalMax.find(peakImage, rows: 7, columns: 7, minDistance: 1))?.map { [$0.row, $0.column] } == [[3, 3], [1, 3]],
       "public peak_local_max")
 let flatPicture = [Float](repeating: 1, count: 1024)
-check(try ObjectDetection.find(flatPicture, rows: 32, columns: 32, settings: .init(side: .darker, smoothing: 2, unevenBackground: true)) == nil,
+check(try ObjectDetection.find(flatPicture, rows: 32, columns: 32, settings: .init(side: .darker, smoothing: 2, unevenBackground: true, leastHeight: 0))?.weaker == nil,
       "public object detection")
 check(try ObjectDetection.separate([true, false, true], rows: 1, columns: 3).count == 2, "public separation of objects")
 check(try SpectrumSpots.find(power: flatPicture.map(Double.init), rows: 32, columns: 32, settings: .init(spacing: 4)).isEmpty,

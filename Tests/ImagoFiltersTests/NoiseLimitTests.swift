@@ -152,6 +152,15 @@ import Testing
         #expect(try ObjectDetection.separate(all.mask, rows: 256, columns: 256).count == 3)
     }
 
+    /// Faint patches that barely pass the limit are weaker than two small discs, also when they cover more area.
+    @Test func wideFaintPatchesDoNotSetTheTypicalHeight() throws {
+        var a = planted(256, noise: 37, 20) { r, c in (r - 60) * (r - 60) + (c - 60) * (c - 60) <= 64 || (r - 60) * (r - 60) + (c - 190) * (c - 190) <= 64 }
+        for r in 120..<132 { for c in 0..<256 where c % 64 >= 20 && c % 64 < 44 { a[r * 256 + c] += 1.3 } }
+        let d = try #require(try ObjectDetection.find(a, rows: 256, columns: 256, settings: .init(smoothing: 1)))
+        #expect(d.weaker == 4)
+        #expect(try ObjectDetection.separate(d.mask, rows: 256, columns: 256).count == 2)
+    }
+
     /// Smoothing flattens a small disc more than a large one: of the same height, neither is the weaker.
     @Test func smallDiscsOfTheSameHeightAreNotWeaker() throws {
         let a = planted(256, noise: 31, 6) { r, c in

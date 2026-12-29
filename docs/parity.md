@@ -204,7 +204,7 @@ measured bounds the app set (D-SEM-18's one-grey-level rule).
 | HRTEM ABSF and Wiener filters (Kilaas 1998, Mitchell's script) | done | a float64 NumPy/SciPy reading of the same steps; never compared with DigitalMicrograph |
 | GPA strain (Hÿtch, Snoeck and Kilaas 1998) | done (0.8.0), checked on planted fields only | `GeometricPhaseAnalysis`; planted strain fields (see the GPA row above) |
 | objects of a micrograph above its noise: side, smoothing, limit and outline from the picture itself (noise limit: Worsley et al. 1992, J. Cereb. Blood Flow Metab. 12, 900; its t field, Worsley 1994, Adv. Appl. Probab. 26, 13; skewness by Cornish and Fisher 1938, Rev. Inst. Int. Stat. 5, 307) | done (unreleased) | `ObjectDetection.find`: a second writing on SciPy (`tools/noise-limits/reference.py`): choices exact, levels to float32 rtol 1e-5, masks to 2 of 25,600 pixels. How well it finds real particles: "Noise limits on public pictures" below |
-| touching objects separated at a neck: distance-map watershed, basins joined again unless the neck is under 0.9 of the smaller half-width and 1.5 pixels narrower | done (unreleased) | `ObjectDetection.separate`: the same second writing, counts and areas exact; planted rectangles, needles and rough needles stay whole |
+| touching objects separated at a neck: distance-map watershed, basins joined again unless the neck is under 0.9 of the smaller half-width and 1.5 pixels narrower | done (unreleased) | `ObjectDetection.separate`: the same second writing, counts and areas exact; planted rectangles and needles stay whole, needles with an outline rough by 0.6 pixels in 113 of 120 |
 | spots of a power spectrum above its noise (exponential law of a noise bin's power, Welch 1967, IEEE Trans. Audio Electroacoust. 15, 70; F law of a ratio of two means) | done (unreleased) | `SpectrumSpots.find`: the same second writing, places exact, numbers to rtol 1e-7; the F law to `scipy.stats.f.sf` |
 | atom columns (Atomap, GPL-3.0) | present (next minor) | `ImagoColumns`, see the Atomap section |
 
@@ -272,17 +272,17 @@ Known differences from Atomap:
 
 ## Noise limits on public pictures
 
-Measured on 28 December 2026 with `tools/noise-limits/public.py`, which runs `reference.py` with the kit's defaults
+Measured on 29 December 2026 with `tools/noise-limits/public.py`, which runs `reference.py` with the kit's defaults
 (`ObjectDetection.Settings()`, then `separate`). The methods were worked out on other pictures of the same kinds. The pictures marked
-*seen* were looked at while faults were repaired; the ones marked *new* were first opened for this count. Particles: hand outlines; a hit
+*seen* were looked at while faults were repaired; the ones marked *new* were only counted, twice: for the first version and for this one. Particles: hand outlines; a hit
 is an overlap (intersection over union) above 0.5, a false alarm has under half its pixels on any outlined particle.
 
 | Pictures | Particles | Hits | Found | False | Side right / wrong / nothing found |
 |---|---|---|---|---|---|
-| Au 2.2 to 10 nm on carbon, HRTEM, 96 patches, new ([Zenodo 8201849](https://zenodo.org/records/8201849)) | 276 | 82 | 239 | 4 | 67 / 3 / 26 |
-| the same, 96 other patches, seen | 273 | 80 | 210 | 22 | 66 / 10 / 20 |
+| Au 2.2 to 10 nm on carbon, HRTEM, 96 patches, new ([Zenodo 8201849](https://zenodo.org/records/8201849)) | 276 | 81 | 218 | 5 | 67 / 3 / 26 |
+| the same, 96 other patches, seen | 273 | 79 | 197 | 22 | 66 / 10 / 20 |
 | CdSe 5 nm on carbon, 24 patches, seen (same record) | 63 | 0 | 2 | 1 | 0 / 2 / 22 |
-| TiO2, SEM, 4 pictures, new ([Zenodo 4563942](https://zenodo.org/records/4563942)) | 1,184 | 363 | 580 | 1 | 4 / 0 / 0 |
+| TiO2, SEM, 4 pictures, new ([Zenodo 4563942](https://zenodo.org/records/4563942)) | 1,184 | 350 | 560 | 1 | 4 / 0 / 0 |
 | the same, 16 other pictures, seen | 1,585 | 628 | 958 | 1 | 16 / 0 / 0 |
 | Noise alone, white and correlated, 60 pictures of 512 x 512 | 0 | 0 | 0 | 0 | nothing found in 60 |
 
@@ -292,13 +292,20 @@ ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, e
 
 - **The false-alarm rate.** At a stated 5 pictures in 100, 200 pictures of 128 x 128 of each kind of noise gave an object in: white 5,
   correlated 2, rounded to its standard deviation 3, clipped at its mean 0, Poisson with 1 count a pixel 1 and with 0.1 counts 0 (10 expected
-  at most). The tests hold five of these kinds to it.
+  at most). The tests hold five of these kinds to it. It does not hold for strongly skewed, correlated noise: the speckle of a dark-field
+  picture of an amorphous film gave objects in 100 of 100 pictures, the sum of three such pictures in 24, of ten in 2; counts of 0.02 a
+  pixel, smoothed before, in 22 of 100.
 - **Weak phase contrast is not found.** CdSe at this dose has almost no mean contrast against carbon, only fringes: mostly nothing is
   reported. For the same reason about a quarter of the gold patches give nothing, and a gold particle is often outlined in part or in pieces.
 - **A particle with a strong bright fringe** can be taken for a bright object (13 of 192 gold patches): give the side then.
 - **Heavily overlapping particles** stay together; ImageJ's watershed separates slightly more of them and cuts long shapes.
+- **Weaker objects are counted, not returned:** those under half the typical height (`Settings.leastHeight`, 0 returns them all) are in
+  `Detection.weaker`. On the TiO2 pictures these are 20 to 250 wrinkles and scratches of the support a picture.
 - **A weaker particle near a stronger one** has its own outline from a gap of about 3 pixels on; in contact with one more than twice as
-  high it counts as that one's edge. In 450 planted pairs with gaps of 3 to 12 pixels both were found in 448.
+  high it counts as that one's edge. In 450 planted pairs both were found in 448 with `leastHeight` 0 (weaker discs of radius 5, 8 and 14,
+  gaps of 3, 6 and 12 pixels, heights of 20 and 9, 20 and 5, 12 and 4, 6 and 2.5, 60 and 10 noise units).
+- **A small group of small objects** can come back as one or in a few pieces. Sixteen discs of radius 4 with gaps of 5 pixels were counted
+  right in 16 of 16 pictures at a height of 6 noise units, 9 at 5, 11 at 4 and 13 at 3; with the smoothing given as 1 or 2 in all.
 - **Not covered:** a picture without any noise gives nil (threshold it), and from about 40 % of the area covered by objects on there is
   no background to measure. Discs four noise units high leave the noise read alone up to 30 %; two units high they raise it by 6 % at a tenth
   of the area, 17 % at a fifth, 39 % at 30 %, so weak objects are missed first.

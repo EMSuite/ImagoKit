@@ -22,19 +22,21 @@
 //       and its area is then too large (a disc of radius 4 pixels at a height of one noise standard deviation: twice).
 //    5. What those outlines leave over is a weaker object found together with a stronger one. It gets its own outline when it stands
 //       alone above three times the noise and the smoothing of step 3 would have found it without the other.
-//    6. Objects under half the typical height (`leastHeight`; heights as step 4 and 5 read them, so a small object is not taken for a
-//       weak one) are counted in `weaker` and left out: scratches and wrinkles of a support are real, but seldom what is asked for.
+//    6. Objects under half the typical height (`leastHeight`) are counted in `weaker` and left out: scratches and wrinkles of a support
+//       are real, but seldom what is asked for. Heights are read as in steps 4 and 5, so a small object is not taken for a weak one; the
+//       typical height is the median over the area of the typical objects of step 3.
 //  An uneven background is a choice of the caller (`unevenBackground`), as in ImageJ and ParticleSpy: then each picture is first
 //  levelled by the median of its surroundings, at the scale that gives the sharpest outlines. Objects wider than about twice that
 //  scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background.
 //
-//  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Objects four noise
-//  units high or more leave the noise read alone up to 30 % of the area; two units high they raise it by 6 % at a tenth of the area, 17 %
-//  at a fifth and 39 % at 30 %. From about 40 % on there is no longer a background to measure. A picture without any noise (a simulation)
-//  has no such limit and gives nil: threshold it. Strongly skewed, correlated noise (the speckle of a dark-field picture of an amorphous
-//  film) is found as objects. A group of small objects with narrow gaps can still be found as one: give the smoothing then. Counting
-//  pictures of few electrons are smoothed over at least 50 counts. No Python package has this method whole: tools/noise-limits/reference.py
-//  is a second writing of it on SciPy, and the pins compare the two.
+//  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Strongly skewed,
+//  correlated noise is found as objects: the speckle of a dark-field picture of an amorphous film always, the sum of ten such pictures at
+//  the stated rate; so may be counts far under one a pixel that were smoothed before. Objects four noise units high or more leave the noise
+//  read alone up to 30 % of the area; two units high they raise it by 6 % at a tenth of the area, 17 % at a fifth and 39 % at 30 %. From
+//  about 40 % on there is no longer a background to measure. A picture without any noise (a simulation) has no such limit and gives nil:
+//  threshold it. A small group of small objects close together, three to five noise units high, can come back as one: give the smoothing
+//  then. Pictures of few counts are smoothed over at least 50 counts. No Python package has this method whole: tools/noise-
+//  limits/reference.py is a second writing of it on SciPy, and the pins compare the two.
 
 import Foundation
 import ImagoCore
@@ -57,8 +59,8 @@ public nonisolated enum ObjectDetection {
         public var unevenBackground: Bool
         /// The expected number of objects found in a picture of noise alone.
         public var falseAlarmRate: Double
-        /// How high an object must be against the typical one (the median height over the objects' area), 0 to 1. Weaker ones are counted
-        /// in `Detection.weaker`; 0 returns them too.
+        /// How high an object must be against the typical one, 0 to 1. Weaker ones are counted in `Detection.weaker`; 0 returns them too.
+        /// The typical height is the median over the area of the objects that reach half of `Detection.contrast`.
         public var leastHeight: Double
 
         public init(side: Side? = nil, smoothing: Double? = nil, unevenBackground: Bool = false, falseAlarmRate: Double = 0.01,
@@ -81,7 +83,7 @@ public nonisolated enum ObjectDetection {
         public let noise: Double
         /// The height that tells an object from the noise, at `smoothing`.
         public let limit: Double
-        /// The typical object's height at `smoothing`: the median of all pixels above the limit.
+        /// The median height of all pixels above the limit at `smoothing`, the objects' soft edges with them.
         public let contrast: Double
         /// The outlines' sharpness against the noise, the score the choices were ranked by.
         public let sharpness: Double
@@ -98,8 +100,9 @@ public nonisolated enum ObjectDetection {
     /// The smoothings tried, in pixels. Those above a twentieth of the picture's shorter side are left out.
     public static let smoothings: [Double] = [1, 2, 4, 8, 16, 32]
 
-    /// The objects of a picture (row-major `rows` × `columns`), or nil when nothing stands above its noise. Seconds of work on a large
-    /// picture, on every core: call it off the main actor. A cancelled task stops it.
+    /// The objects of a picture (row-major `rows` × `columns`), or nil when nothing stands above its noise. Seconds of work on 2048 x 2048
+    /// pixels, up to about a minute on 4096 x 4096 with tens of thousands of objects, on every core: call it off the main actor. A
+    /// cancelled task stops it.
     public static func find(_ pixels: [Float], rows: Int, columns: Int, settings: Settings = Settings()) throws -> Detection? {
         guard rows > 0, columns > 0, pixels.count == ImagoSize.area(rows, columns) else { throw FilterError.shape }
         guard pixels.allSatisfy(\.isFinite) else { throw FilterError.parameter("pixel that is not finite") }
@@ -170,8 +173,11 @@ public nonisolated enum ObjectDetection {
         let (outline, tall) = try redrawn(clean, rows, columns, best, ground: best.scale.flatMap { grounds[$0] }, least: least)
         // Objects far less high than the typical one are counted, not returned.
         let objects = try Segmentation.label(outline, width: columns, height: rows, connectivity: .eight)
-        let typical = median(tall.indices.lazy.filter { outline[$0] }.map { tall[$0] })
-        let keep = medians(tall, by: objects.labels, count: objects.count).map { $0 >= settings.leastHeight * typical }
+        let own = medians(tall, by: objects.labels, count: objects.count)
+        // The typical ones reach half the contrast, as in the choice of the smoothing: faint wrinkles may cover more area than the particles.
+        let strong = tall.indices.filter { outline[$0] && own[Int(objects.labels[$0])] >= best.contrast / 2 }
+        let typical = median((strong.isEmpty ? tall.indices.filter { outline[$0] } : strong).map { tall[$0] })
+        let keep = own.map { $0 >= settings.leastHeight * typical }
         let kept = objects.labels.map { $0 > 0 && keep[Int($0)] }
         // Holes no larger than the resolution element are noise in the object, not holes.
         let filled = try BinaryMorphology.removeSmallHoles(kept, width: columns, height: rows, maxSize: Int(element(best.smoothing)))
