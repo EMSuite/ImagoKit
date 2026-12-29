@@ -203,6 +203,9 @@ measured bounds the app set (D-SEM-18's one-grey-level rule).
 | masked inverse FFT (Bragg filter) | done | NumPy's `ifft2(ifftshift(fftshift(fft2(x)) · M))` and a planted two-lattice image |
 | HRTEM ABSF and Wiener filters (Kilaas 1998, Mitchell's script) | done | a float64 NumPy/SciPy reading of the same steps; never compared with DigitalMicrograph |
 | GPA strain (Hÿtch, Snoeck and Kilaas 1998) | done (0.8.0), checked on planted fields and on a simulated image with known atoms | `GeometricPhaseAnalysis` (see the GPA rows below) |
+| objects of a micrograph above its noise: side, smoothing, limit and outline from the picture itself (noise limit: Worsley et al. 1992, J. Cereb. Blood Flow Metab. 12, 900; its t field, Worsley 1994, Adv. Appl. Probab. 26, 13; skewness by Cornish and Fisher 1938, Rev. Inst. Int. Stat. 5, 307) | done (unreleased) | `ObjectDetection.find`: a second writing on SciPy (`tools/noise-limits/reference.py`): choices exact, levels to float32 rtol 1e-5, masks to 2 of 25,600 pixels. How well it finds real particles: "Noise limits on public pictures" below |
+| touching objects separated at a neck: distance-map watershed, basins joined again unless the neck is under 0.9 of the smaller half-width and 1.5 pixels narrower | done (unreleased) | `ObjectDetection.separate`: the same second writing, counts and areas exact; planted rectangles and needles stay whole, needles with an outline rough by 0.6 pixels in 113 of 120 |
+| spots of a power spectrum above its noise (exponential law of a noise bin's power, Welch 1967, IEEE Trans. Audio Electroacoust. 15, 70; F law of a ratio of two means) | done (unreleased) | `SpectrumSpots.find`: the same second writing, places exact, numbers to rtol 1e-7; the F law to `scipy.stats.f.sf` |
 | atom columns (Atomap, GPL-3.0) | present (next minor) | `ImagoColumns`, see the Atomap section |
 
 
@@ -303,6 +306,89 @@ hold the kit to it, each at 1.4 to 1.6 times what was measured on 2026-12-29:
 All 225 columns that lie inside the image are found and none is found twice. The errors are those of the four components of the distortion:
 for GPA the worst component, for `ColumnStrain` all four together. Beside the precipitate the strain changes from one column to the next,
 and each method averages it over another area: GPA over about 1.6 Å (one sigma), four and eight neighbours over theirs.
+
+## Noise limits on public pictures
+
+Measured on 29 December 2026 with `tools/noise-limits/public.py`, which runs `reference.py` with the kit's defaults
+(`ObjectDetection.Settings()`, then `separate`). The methods were worked out on other pictures of the same kinds. The pictures marked
+*seen* were looked at while faults were repaired; the ones marked *new* were only counted, once for each version; the ones marked *last*
+were first opened for this count, after the last change. Particles: hand outlines; a hit is an overlap (intersection over union) above
+0.5, a false alarm has under half its pixels on any outlined particle.
+
+| Pictures | Particles | Hits | Found | False | Side right / wrong / nothing found |
+|---|---|---|---|---|---|
+| Au 2.2 to 10 nm on carbon, HRTEM, 96 patches, new ([Zenodo 8201849](https://zenodo.org/records/8201849)) | 276 | 81 | 218 | 5 | 67 / 3 / 26 |
+| the same, 96 other patches, seen | 273 | 79 | 197 | 22 | 66 / 10 / 20 |
+| CdSe 5 nm on carbon, 24 patches, seen (same record) | 63 | 0 | 2 | 1 | 0 / 2 / 22 |
+| TiO2, SEM, 4 pictures, new ([Zenodo 4563942](https://zenodo.org/records/4563942)) | 1,184 | 349 | 559 | 1 | 4 / 0 / 0 |
+| the same, 4 other pictures, last | 877 | 270 | 428 | 4 | 4 / 0 / 0 |
+| the same, 16 other pictures, seen | 1,585 | 613 | 932 | 11 | 16 / 0 / 0 |
+| Noise alone, white and correlated, 60 pictures of 512 x 512 | 0 | 0 | 0 | 0 | nothing found in 60 |
+
+ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, each ending in IsoData, Watershed and Analyze Particles:
+(1) nothing before them; (2) a Gaussian blur of 2 first; (3) that blur and a rolling ball of 50. The best of the three gave 1 hit and over
+70,000 false finds on gold, 0 and over 18,000 on CdSe, and on TiO2 691 hits and 10 false (recipe 3).
+
+- **The false-alarm rate.** At a stated 5 pictures in 100, 200 pictures of 128 x 128 of each kind of noise gave an object in: white 5,
+  correlated 2, rounded to its standard deviation 3, clipped at its mean 0, Poisson with 1 count a pixel 1 and with 0.1 counts 0 (10 expected
+  at most). The tests hold five of these kinds to it. It does not hold for strongly skewed, correlated noise: the speckle of a dark-field
+  picture of an amorphous film gave objects in 100 of 100 pictures, the sum of three such pictures in 24, of ten in 2; counts of 0.02 a
+  pixel, smoothed before, in 22 of 100.
+- **An uneven background** (`unevenBackground`), noise alone, 200 pictures of 256 x 256 at a stated 5 in 100: an object in 8 when flat, 8 on a
+  ramp of 5 noise units, 8 on a bowl 8 units deep, 7 and 9 on a lens's cos⁴ fall-off (corners 6 and 12 units lower). Offsets for each scan
+  line as strong as the noise gave an object in 37 of 200 without levelling, about as many with it.
+- **A background that goes up and down within the picture breaks the rate**, the more the larger the picture, because its coarsest scale (a
+  sixteenth of the shorter side) does not follow it and wins with large, faint patches. Noise alone at a stated 1 in 100, a wave of ±5 noise
+  units in any direction, by its period over the picture's side: pictures with an object, and the median share of the picture it covers there:
+
+  | Picture | 0.4 | 0.55 | 0.75 | 1.0 | 1.4 | 2.0 |
+  |---|---|---|---|---|---|---|
+  | 256 x 256 | 40 of 40, 13 % | 1 of 40 | 1 of 40 | 1 of 40 | 0 of 40 | 0 of 40 |
+  | 512 x 512 | 24 of 24, 17 % | 20 of 24, 5 % | 12 of 24, 2 % | 3 of 24 | 0 of 24 | 0 of 24 |
+  | 1024 x 1024 | 8 of 8, 18 % | 8 of 8, 14 % | 8 of 8, 11 % | 1 of 8, 2 % | 0 of 8 | 0 of 8 |
+
+  A hump 10 units high off the centre gave an object in 7 of 200 pictures at 256 x 256, 4 of 60 at 512 x 512 and 12 of 20 at 1024 x 1024; a
+  step in 40 of 40. Few, weak objects are lost beside such patches: of four discs of radius 5 and height 3 in 512 x 512 on a wave of period
+  200, none of 24 in six pictures (counted by the reviewer of ImagoKit#132). Many or higher ones win, and the patches do not appear.
+- **Crowded pictures with `unevenBackground`:** up to 30 % of the area nothing was lost (discs of radius 6 to 12, height 3 and 4, 512 x 512);
+  at 37 % 1,393 of 1,764 discs of radius 8 and height 3 were found and 1,751 at height 4, against all without the setting.
+- **Precipitates:** no public picture with hand outlines was at hand; the shapes above are planted ones.
+- **Weak phase contrast is not found.** CdSe at this dose has almost no mean contrast against carbon, only fringes: mostly nothing is
+  reported. For the same reason about a quarter of the gold patches give nothing, and a gold particle is often outlined in part or in pieces.
+- **A particle with a strong bright fringe** can be taken for a bright object (13 of 192 gold patches): give the side then.
+- **Heavily overlapping particles** stay together; ImageJ's watershed separates slightly more of them and cuts long shapes.
+- **Weaker objects are counted, not returned:** those under half the typical height (`Settings.leastHeight`, 0 returns them all) are in
+  `Detection.weaker`. On the TiO2 pictures these are 20 to 250 wrinkles and scratches of the support a picture. **Where contrast follows
+  thickness** (HAADF, mass-thickness contrast) a small sphere is a low one and is left out too: of 240 planted spheres with a spread of
+  0.2, 0.3, 0.4 and 0.5 in ln(radius), 239, 229, 208 and 168 were returned, with `leastHeight` 0 all but 0 to 2: use that for a size
+  distribution. **An outline at half height is a flat disc's edge, but lies at 0.87 of a sphere's radius:** the true mean radii of 10.0,
+  10.1, 10.2 and 10.5 pixels read 8.7, 8.8, 9.0 and 9.2 with `leastHeight` 0, and 8.7, 9.0, 9.6 and 10.9 at the default.
+- **A weaker particle near a stronger one** has its own outline from a gap of about 3 pixels on; in contact with one more than twice as
+  high it counts as that one's edge. In 450 planted pairs both were found in 448 with `leastHeight` 0 (weaker discs of radius 5, 8 and 14,
+  gaps of 3, 6 and 12 pixels, heights of 20 and 9, 20 and 5, 12 and 4, 6 and 2.5, 60 and 10 noise units).
+- **A small group of small objects** can come back as one or in a few pieces. Sixteen discs of radius 4 with gaps of 5 pixels were counted
+  right in 16 of 16 pictures at a height of 6 noise units, 9 at 5, 11 at 4 and 13 at 3; with the smoothing given as 1 or 2 in all.
+- **Not covered:** a picture without any noise gives nil (threshold it), and from about 40 % of the area covered by objects on there is
+  no background to measure. Discs four noise units high leave the noise read alone up to 30 %; two units high they raise it by 6 % at a tenth
+  of the area, 17 % at a fifth, 39 % at 30 %, so weak objects are missed first.
+
+Spots: 240 patches of 512 x 512 of the gold and CdSe pictures, no window. 279 spots lay on a ring of the metal's or the crystal's known
+spacings (within 3 % or 2 bins, 3 to 11 % of the plane), 21 did not. The six strongest maxima by local contrast gave 572 and 868. Noise
+alone, 200 pictures of 256 x 256 each at a stated 5 in 100: none with a spot for white, correlated and Poisson noise, with and without a
+Hann window, and none on a ramp or a bowl of uneven illumination without a window.
+
+- **The rings of an amorphous film** are background while they are wider than about 4 bins: rings of a lens with an axis ratio up to 1.1 gave
+  no spot in 128 pictures at a stated 1 in 100; rings 4 bins wide at the spectrum's edge gave one in 7 of 24. At a stated 5 in
+  100, 9 of 200 pictures with an axis ratio of 1.05 gave one without a window and 3 with a Hann window, against 10 expected at most.
+- **Smoothed pictures, edges, line noise.** Take the transform before any smoothing: after a Gaussian of 3 pixels 5 of 40 pictures of
+  noise gave a spot at a stated 1 in 100 with a Hann window. A straight edge across the picture gave one in 8 of 40
+  without a window and in none with a Hann window. An offset for each scan line gave one in 1 of 40 or fewer.
+- **A strong lattice** that does not fit the frame a whole number of times leaks along its rows and columns; each spot is read against
+  them. A wave 1, 3 and 10 times as strong as the noise and half a bin off gave one spot and no other in all of 48 planted pictures, and
+  columns of atoms at 20 to 10,000 counts no spot off their lattice in 18. Weak spots on a strong one's row or column drown in its streaks
+  without a window: use one to see them.
+- **At most 200 maxima** of each disc size are tried, the strongest first.
+- **A spot's place** is the centre of mass of its power above the background: the wave's own bin in all of 96 planted pictures of waves.
 
 ## Known limits and decisions
 
