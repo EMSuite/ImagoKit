@@ -48,9 +48,9 @@ def hrtem(name, count, seed=0, without=()):
 
 def titania():
     import tifffile
-    masks = sorted(FOLDER.glob("**/TiO2_Masks_Manual_4connected/*_m.tif"))[1::2]  # the even ones were used to work the method out
+    masks = sorted(FOLDER.glob("**/TiO2_Masks_Manual_4connected/*_m.tif"))
     out = []
-    for m in masks:
+    for m in masks[1::2] + masks[32::2]:  # the first 16 even ones were used to work the method out
         picture = next(FOLDER.glob(f"**/SEM/{m.name[:-6]}.tif"))
         out.append((tifffile.imread(picture)[:700].astype(np.float32), outlines(tifffile.imread(m)[:700] > 0, 20), 1))
     return out
@@ -76,7 +76,8 @@ def particles(pool):
         if not name.startswith("CdSe"):
             sets[f"{name}, new"] = list(hrtem(file, 48, seed=1, without=seen).values())[:24]
     sem = titania()
-    sets["TiO2, seen"], sets["TiO2, new"] = sem[:16], sem[16:32]
+    sets["TiO2, seen"], sets["TiO2, new"] = sem[:16], sem[16:20]
+    sets["TiO2, last"] = sem[20:]
     print("particles, hits, found, false, side right, wrong, nothing found")
     for name, cases in sets.items():
         print(f"{name}, {len(cases)} pictures:", *np.sum(list(pool.map(count_particles, cases)), 0), flush=True)

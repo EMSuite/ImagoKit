@@ -274,16 +274,18 @@ Known differences from Atomap:
 
 Measured on 29 December 2026 with `tools/noise-limits/public.py`, which runs `reference.py` with the kit's defaults
 (`ObjectDetection.Settings()`, then `separate`). The methods were worked out on other pictures of the same kinds. The pictures marked
-*seen* were looked at while faults were repaired; the ones marked *new* were only counted, twice: for the first version and for this one. Particles: hand outlines; a hit
-is an overlap (intersection over union) above 0.5, a false alarm has under half its pixels on any outlined particle.
+*seen* were looked at while faults were repaired; the ones marked *new* were only counted, once for each version; the ones marked *last*
+were first opened for this count, after the last change. Particles: hand outlines; a hit is an overlap (intersection over union) above
+0.5, a false alarm has under half its pixels on any outlined particle.
 
 | Pictures | Particles | Hits | Found | False | Side right / wrong / nothing found |
 |---|---|---|---|---|---|
 | Au 2.2 to 10 nm on carbon, HRTEM, 96 patches, new ([Zenodo 8201849](https://zenodo.org/records/8201849)) | 276 | 81 | 218 | 5 | 67 / 3 / 26 |
 | the same, 96 other patches, seen | 273 | 79 | 197 | 22 | 66 / 10 / 20 |
 | CdSe 5 nm on carbon, 24 patches, seen (same record) | 63 | 0 | 2 | 1 | 0 / 2 / 22 |
-| TiO2, SEM, 4 pictures, new ([Zenodo 4563942](https://zenodo.org/records/4563942)) | 1,184 | 350 | 560 | 1 | 4 / 0 / 0 |
-| the same, 16 other pictures, seen | 1,585 | 628 | 958 | 1 | 16 / 0 / 0 |
+| TiO2, SEM, 4 pictures, new ([Zenodo 4563942](https://zenodo.org/records/4563942)) | 1,184 | 349 | 559 | 1 | 4 / 0 / 0 |
+| the same, 4 other pictures, last | 877 | 270 | 428 | 4 | 4 / 0 / 0 |
+| the same, 16 other pictures, seen | 1,585 | 613 | 932 | 11 | 16 / 0 / 0 |
 | Noise alone, white and correlated, 60 pictures of 512 x 512 | 0 | 0 | 0 | 0 | nothing found in 60 |
 
 ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, each ending in IsoData, Watershed and Analyze Particles:
@@ -310,14 +312,18 @@ ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, e
   no background to measure. Discs four noise units high leave the noise read alone up to 30 %; two units high they raise it by 6 % at a tenth
   of the area, 17 % at a fifth, 39 % at 30 %, so weak objects are missed first.
 
-Spots: 240 patches of 512 x 512 of the gold and CdSe pictures, no window. 289 spots lay on a ring of the metal's or the crystal's known
-spacings (within 3 % or 2 bins, 3 to 11 % of the plane), 24 did not. The six strongest maxima by local contrast gave 572 and 868. Noise
+Spots: 240 patches of 512 x 512 of the gold and CdSe pictures, no window. 287 spots lay on a ring of the metal's or the crystal's known
+spacings (within 3 % or 2 bins, 3 to 11 % of the plane), 23 did not. The six strongest maxima by local contrast gave 572 and 868. Noise
 alone, 200 pictures of 256 x 256 each at a stated 5 in 100: none with a spot for white, correlated and Poisson noise, with and without a
 Hann window, and none on a ramp or a bowl of uneven illumination without a window.
 
 - **The rings of an amorphous film** are background while they are wider than about 4 bins: rings of a lens with an axis ratio up to 1.1 gave
   no spot in 128 pictures at a stated 1 in 100; rings 4 bins wide at the spectrum's edge gave one in 7 of 24. At a stated 5 in
-  100, 19 of 200 pictures with an axis ratio of 1.05 gave one without a window and 4 with a Hann window, against 10 expected at most.
+  100, 13 of 200 pictures with an axis ratio of 1.05 gave one without a window and 4 with a Hann window, against 10 expected at most.
+- **Smoothed pictures, edges, line noise.** Take the transform before any smoothing: after a Gaussian of 1.5 pixels up to 4 of 40 pictures of
+  noise gave a spot at a stated 1 in 100, after 3 pixels with a Hann window 32 of 40. A straight edge across the picture gave one in 15 of 40
+  without a window and in none with a Hann window. An offset for each scan line gave one in 1 of 40 or fewer.
+- **A spot's place** is the centre of mass of its power above the background: the wave's own bin in all of 96 planted pictures of waves.
 
 ## Known limits and decisions
 
