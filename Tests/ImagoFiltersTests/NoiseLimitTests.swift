@@ -2,6 +2,7 @@
 // refusals. The comparison with the Python writing of both is in ImagoKitParityTests.
 import Foundation
 import ImagoCore
+import ImagoFFT
 import ImagoFilters
 import Testing
 
@@ -267,6 +268,20 @@ import Testing
         let spots = try SpectrumSpots.find(power: p, rows: n, columns: n)
         #expect(spots.map(\.row) == [90] && spots.map(\.column) == [80])
         #expect(try #require(spots.first).falseAlarms < 0.01)
+    }
+
+    /// A large spectrum is searched in bands at once: spots on every few lines are found whole, wherever a band ends, in either precision.
+    @Test func aLargeSpectrumHasNoSeams() throws {
+        let rows = 512, columns = 400, a = normal(rows * columns, seed: 8), b = normal(rows * columns, seed: 9)
+        var p = zip(a, b).map { ($0 * $0 + $1 * $1) / 2 }
+        let planted = (0..<41).map { (row: 262 + 5 * $0, column: 60 + ($0 * 97) % 280) }
+        for s in planted { p[s.row * columns + s.column] = 60 }
+        let spots = try SpectrumSpots.find(power: .float32(p), rows: rows, columns: columns)
+        #expect(spots.map { [$0.row, $0.column] }.sorted { $0[0] < $1[0] } == planted.map { [$0.row, $0.column] })
+        #expect(try SpectrumSpots.find(power: p.map(Double.init), rows: rows, columns: columns) == spots)
+        #expect(try SpectrumSpots.find(power: .float64(p.map(Double.init)), rows: rows, columns: columns) == spots)
+        p[7] = .nan
+        #expect(throws: FilterError.self) { try SpectrumSpots.find(power: .float32(p), rows: rows, columns: columns) }
     }
 
     /// The rings of an amorphous film under a lens with astigmatism: ovals, not spots.

@@ -25,6 +25,7 @@
 
 import Foundation
 import ImagoCore
+import ImagoFFT
 
 public nonisolated enum SpectrumSpots {
     public struct Settings: Sendable, Equatable {
@@ -61,60 +62,57 @@ public nonisolated enum SpectrumSpots {
     /// `taper`: the windows the picture was multiplied by along its rows' axis and its columns' axis, nil for none.
     public static func find(power: [Double], rows: Int, columns: Int, settings: Settings = Settings(),
                             taper: (rows: [Double], columns: [Double])? = nil) throws -> [Spot] {
+        try search(power, rows, columns, settings, taper)
+    }
+
+    /// The same of `PowerSpectrum.power`, read in the precision it is held in: a large spectrum is not copied.
+    public static func find(power: SpectrumValues, rows: Int, columns: Int, settings: Settings = Settings(),
+                            taper: (rows: [Double], columns: [Double])? = nil) throws -> [Spot] {
+        switch power {
+        case .float32(let p): try search(p, rows, columns, settings, taper)
+        case .float64(let p): try search(p, rows, columns, settings, taper)
+        }
+    }
+
+    private static func search<P: BinaryFloatingPoint & Sendable>(_ power: [P], _ rows: Int, _ columns: Int, _ settings: Settings,
+                                                                  _ taper: (rows: [Double], columns: [Double])?) throws -> [Spot] {
         guard rows > 0, columns > 0, power.count == ImagoSize.area(rows, columns) else { throw FilterError.shape }
-        guard power.allSatisfy({ $0.isFinite && $0 >= 0 }) else { throw FilterError.parameter("power below zero or not finite") }
+        let extent = try Extent(power, rows)
         guard settings.falseAlarmRate > 0, settings.falseAlarmRate <= 1 else { throw FilterError.parameter("falseAlarmRate") }
         guard (2...256).contains(settings.spacing) else { throw FilterError.parameter("spacing") }
         guard settings.excludedRadius >= 0 else { throw FilterError.parameter("excludedRadius") }
         if let taper { guard taper.rows.count == rows, taper.columns.count == columns else { throw FilterError.shape } }
-        guard let most = power.max(), most > 0, min(rows, columns) >= 16 else { return [] }
-        // Against the strongest bin, so no sum overflows.
-        let power = power.map { $0 / most }
-        let least = power.lazy.filter { $0 > 0 }.min() ?? 1
+        guard extent.most > 0, min(rows, columns) >= 16 else { return [] }
 
-        let field = Field(power: power, rows: rows, columns: columns, spacing: settings.spacing)
+        let field = Field(power: power, scale: extent.most, rows: rows, columns: columns, spacing: settings.spacing)
         let correlation = (rows: taper.map { powerCorrelation(ofWindow: $0.rows) } ?? [1, 0, 0, 0, 0, 0, 0],
                            columns: taper.map { powerCorrelation(ofWindow: $0.columns) } ?? [1, 0, 0, 0, 0, 0, 0])
         func spread(_ c: [Double]) -> Double { c[0] + 2 * c.dropFirst().reduce(0, +) }
         let binsPerFree = spread(correlation.rows) * spread(correlation.columns)
-        let excluded = Double(settings.excludedRadius)
-        var bins = 0
-        for r in field.centreRow..<rows {
-            for c in 0..<columns where field.isKept(r, c) && field.distance(r, c) > excluded { bins += 1 }
-        }
-        let tries = Double(3 * bins)
-        // A rough background, only to put the candidates in order.
-        let rough = try SeparableFilters.uniformFilter(power.map { log(max($0, least)) }, rows: rows, columns: columns,
-                                                       size: (4 * settings.spacing + 1, 4 * settings.spacing + 1))
+        let discs = [0, 1.5, 3].map(Disc.init)
+        let maxima = try field.maxima(discs, excluded: Double(settings.excludedRadius), least: extent.least / extent.most)
+        let tries = Double(3 * maxima.bins)
+        guard tries > 0 else { return [] }
         var found: [Spot] = []
-        for radius in [0, 1.5, 3] {
-            try Task.checkCancellation()
-            let k = Int(radius)
-            var disc: [(Int, Int)] = []
-            for a in -k...k { for b in -k...k where Double(a * a + b * b) <= radius * radius { disc.append((a, b)) } }
+        for (disc, candidates) in zip(discs, maxima.ofDisc) {
             var shared = 0.0
-            for (a, b) in disc { for (c, d) in disc { shared += correlation.rows[abs(a - c)] * correlation.columns[abs(b - d)] } }
-            let free = Double(disc.count * disc.count) / shared
-            let means = field.means(over: disc, reach: k)
-            var candidates: [(rank: Double, row: Int, column: Int)] = []
-            for r in field.centreRow..<rows {
-                for c in 0..<columns where field.isKept(r, c) && field.distance(r, c) > excluded + radius {
-                    let v = means[r * columns + c]
-                    guard v > 0, field.isTop(means, r, c) else { continue }
-                    candidates.append((log(v) - rough[r * columns + c], r, c))
-                }
-            }
-            candidates.sort { ($1.rank, $0.row, $0.column) < ($0.rank, $1.row, $1.column) }
-            for (_, r, c) in candidates.prefix(200) {
-                guard let ground = field.background(r, c, radius: radius, disc: disc), ground.median > 0 else { continue }
-                let ratio = means[r * columns + c] / (ground.median / log(2))
+            for (a, b) in disc.bins { for (c, d) in disc.bins { shared += correlation.rows[abs(a - c)] * correlation.columns[abs(b - d)] } }
+            let free = Double(disc.bins.count * disc.bins.count) / shared
+            // What a maximum must stand above its ring to be kept whatever the other backgrounds say: they only raise the background and
+            // widen the law, and no law is narrower than this one. At a rate of 1 every maximum is kept.
+            let floor = settings.falseAlarmRate == 1 ? 0 : (1 - 1e-9) * FLaw.ratio(ofTail: settings.falseAlarmRate / tries, 2 * free, 2 * 0.48 * 1e6 / binsPerFree)
+            for (_, mean, r, c) in candidates {
+                try Task.checkCancellation()
+                guard let ground = field.background(r, c, radius: disc.radius, disc: disc.bins, below: mean * log(2) / floor),
+                      ground.median > 0 else { continue }
+                let ratio = mean / (ground.median / log(2))
                 // 0.48: how much a median knows against a mean, under the exponential law (ln²2).
                 let tail = FLaw.upperTail(ratio, 2 * free * ground.alike, 2 * 0.48 * Double(ground.count) / binsPerFree)
-                guard let place = field.place(r, c, disc, above: ground.median / log(2)) else { continue }
-                found.append(Spot(row: place.row, column: place.column, radius: radius, ratio: ratio, falseAlarms: min(1, tail * tries)))
+                guard let place = field.place(r, c, disc.bins, above: ground.median / log(2)) else { continue }
+                found.append(Spot(row: place.row, column: place.column, radius: disc.radius, ratio: ratio, falseAlarms: min(1, tail * tries)))
             }
         }
-        found.sort { ($0.falseAlarms, $1.ratio) < ($1.falseAlarms, $0.ratio) }
+        found.sort { ($0.falseAlarms, $1.ratio, $0.row, $0.column) < ($1.falseAlarms, $0.ratio, $1.row, $1.column) }
         var kept: [Spot] = []
         for spot in found {
             guard spot.falseAlarms <= settings.falseAlarmRate else { break }
@@ -127,6 +125,64 @@ public nonisolated enum SpectrumSpots {
             if clear { kept.append(spot) }
         }
         return kept
+    }
+
+    /// The largest power and the least above zero.
+    private struct Extent {
+        var most = 0.0, least = Double.infinity
+
+        init<P: BinaryFloatingPoint & Sendable>(_ power: [P], _ rows: Int) throws {
+            let columns = power.count / rows
+            for part in try ObjectDetection.inParallel(SpectrumSpots.parts(rows, columns), { part -> (Double, Double) in
+                var most = P.zero, least = P.infinity
+                let band = SpectrumSpots.band(part, of: rows, columns)
+                try power.withUnsafeBufferPointer { p in
+                    var isPower = true
+                    for i in band.lowerBound * columns..<band.upperBound * columns {
+                        let v = p[i]
+                        if !(v >= 0 && v < .infinity) { isPower = false }
+                        if v > most { most = v }
+                        if v > 0, v < least { least = v }
+                    }
+                    guard isPower else { throw FilterError.parameter("power below zero or not finite") }
+                }
+                return (Double(most), Double(least))
+            }) { most = max(most, part.0); least = min(least, part.1) }
+        }
+    }
+
+    /// How many bands `rows` lines of `length` are worked in at once: one core each, and one band for a small spectrum.
+    private static func parts(_ rows: Int, _ length: Int) -> Int {
+        rows * length < 1 << 16 ? 1 : min(rows, ProcessInfo.processInfo.activeProcessorCount)
+    }
+
+    private static func band(_ part: Int, of rows: Int, _ length: Int) -> Range<Int> {
+        let parts = parts(rows, length)
+        return rows * part / parts..<rows * (part + 1) / parts
+    }
+
+    /// The bins within a radius of one.
+    private struct Disc: Sendable {
+        let radius: Double, reach: Int, bins: [(Int, Int)]
+        init(_ radius: Double) {
+            let k = Int(radius)
+            self.radius = radius; reach = k
+            bins = (-k...k).flatMap { a in (-k...k).filter { Double(a * a + $0 * $0) <= radius * radius }.map { (a, $0) } }
+        }
+    }
+
+    /// A local maximum of the means over a disc: how far it stands above a rough background, only to put the maxima in order.
+    private typealias Maximum = (rank: Double, mean: Double, row: Int, column: Int)
+
+    /// The strongest maxima of each disc, strongest first, and the number of bins looked at.
+    private struct Maxima: Sendable {
+        var bins = 0
+        var ofDisc: [[Maximum]] = [[], [], []]
+
+        mutating func trim(_ d: Int) {
+            ofDisc[d].sort { ($1.rank, $0.row, $0.column) < ($0.rank, $1.row, $1.column) }
+            ofDisc[d].removeLast(max(0, ofDisc[d].count - 200))
+        }
     }
 
     /// How alike the powers of noise bins 0 to 6 apart are under a window along one axis: |Σ w² e^(-2πi d n / N)|² / (Σ w²)².
@@ -148,8 +204,9 @@ public nonisolated enum SpectrumSpots {
     private struct Ground { var median = 0.0, count = 0, alike = 1.0 }
 
     /// The spectrum and the places its background is read from.
-    private struct Field {
-        let power: [Double], rows: Int, columns: Int, spacing: Int
+    private struct Field<P: BinaryFloatingPoint & Sendable>: Sendable {
+        /// Read against `scale`, the strongest bin, so no sum overflows.
+        let power: [P], scale: Double, rows: Int, columns: Int, spacing: Int
         var centreRow: Int { rows / 2 }
         var centreColumn: Int { columns / 2 }
         var shorter: Double { Double(min(rows, columns)) }
@@ -170,29 +227,128 @@ public nonisolated enum SpectrumSpots {
             return (f.row * f.row + f.column * f.column).squareRoot() < shorter / 2 - 1
         }
 
-        func means(over disc: [(Int, Int)], reach: Int) -> [Double] {
-            guard disc.count > 1 else { return power }
-            var out = [Double](repeating: 0, count: power.count)
-            for r in 0..<rows {
-                for c in 0..<columns {
-                    var sum = 0.0
-                    let inside = r >= reach && r < rows - reach && c >= reach && c < columns - reach
-                    if inside {
-                        for (a, b) in disc { sum += power[(r + a) * columns + c + b] }
-                    } else {
-                        for (a, b) in disc { sum += power[((r + a + rows) % rows) * columns + (c + b + columns) % columns] }
-                    }
-                    out[r * columns + c] = sum / Double(disc.count)
+        func bin(_ r: Int, _ c: Int) -> Double { Double(power[r * columns + c]) / scale }
+
+        /// The local maxima of the means over each of `discs` in the half that is kept, further than `excluded` from the centre. Line by
+        /// line, in bands at once, so that a large spectrum needs little beside itself.
+        func maxima(_ discs: [Disc], excluded: Double, least: Double) throws -> Maxima {
+            let lines = rows - centreRow
+            var all = Maxima()
+            for band in try ObjectDetection.inParallel(SpectrumSpots.parts(lines, columns), { part in
+                let band = SpectrumSpots.band(part, of: lines, columns)
+                return maxima(discs, centreRow + band.lowerBound..<centreRow + band.upperBound, excluded, least)
+            }) {
+                all.bins += band.bins
+                for d in discs.indices { all.ofDisc[d] += band.ofDisc[d] }
+            }
+            try Task.checkCancellation()
+            for d in discs.indices { all.trim(d) }
+            return all
+        }
+
+        private func maxima(_ discs: [Disc], _ band: Range<Int>, _ excluded: Double, _ least: Double) -> Maxima {
+            var out = Maxima()
+            guard !band.isEmpty else { return out }
+            var rough = Rough(self, least: least, from: band.lowerBound)
+            // The lines of the spectrum under the widest disc, wrapped round at both ends, and the last three lines of each disc's means.
+            let reach = 3, wide = columns + 2 * reach, held = 2 * reach + 1
+            var lines = [Double](repeating: 0, count: held * wide)
+            func load(_ y: Int) {
+                let row = (y + rows) % rows, at = (y + rows) % held * wide
+                for c in 0..<columns { lines[at + reach + c] = bin(row, c) }
+                for c in 0..<reach {
+                    lines[at + c] = lines[at + columns + c]
+                    lines[at + reach + columns + c] = lines[at + reach + c]
                 }
             }
+            var means = [[Double]](repeating: [Double](repeating: 0, count: 3 * columns), count: discs.count)
+            func average(_ y: Int) {
+                for (d, disc) in discs.enumerated() {
+                    lines.withUnsafeBufferPointer { line in
+                        means[d].withUnsafeMutableBufferPointer { mean in
+                            let to = y % 3 * columns, count = Double(disc.bins.count)
+                            for c in 0..<columns { mean[to + c] = 0 }
+                            for (a, b) in disc.bins {
+                                let from = (y + a + rows) % held * wide + reach + b
+                                for c in 0..<columns { mean[to + c] += line[from + c] }
+                            }
+                            for c in 0..<columns { mean[to + c] /= count }
+                        }
+                    }
+                }
+            }
+            let first = max(band.lowerBound - 1, 0)
+            for y in first - reach..<first + reach { load(y) }
+            for y in first..<band.lowerBound + 1 { load(y + reach); average(y) }
+            for r in band {
+                if r + 1 < rows { load(r + 1 + reach); average(r + 1) }
+                rough.move(to: r)
+                let kept = (0..<columns).filter { isKept(r, $0) && distance(r, $0) > excluded }
+                out.bins += kept.count
+                for (d, disc) in discs.enumerated() {
+                    means[d].withUnsafeBufferPointer { mean in
+                        let here = r % 3 * columns, beside = (max(r - 1, 0)...min(r + 1, rows - 1)).map { $0 % 3 * columns }
+                        for c in kept {
+                            let v = mean[here + c]
+                            guard v > 0, !beside.contains(where: { line in
+                                (max(c - 1, 0)...min(c + 1, columns - 1)).contains { mean[line + $0] > v }
+                            }), distance(r, c) > excluded + disc.radius else { continue }
+                            out.ofDisc[d].append((log(v) - rough.line[c], v, r, c))
+                        }
+                    }
+                    if out.ofDisc[d].count > 4000 { out.trim(d) }
+                }
+            }
+            for d in discs.indices { out.trim(d) }
             return out
+        }
+
+        /// The mean logarithm of the power over a square of four spacings, line after line: `ndimage.uniform_filter`, reflected at the edges.
+        private struct Rough {
+            let field: Field, least: Double, reach: Int
+            /// The square's mean about each bin of the line moved to.
+            private(set) var line: [Double]
+            private var logs: [Double], sums: [Double], next: Int
+
+            init(_ field: Field, least: Double, from row: Int) {
+                self.field = field; self.least = least
+                reach = 2 * field.spacing
+                line = [Double](repeating: 0, count: field.columns)
+                sums = line
+                logs = [Double](repeating: 0, count: (2 * reach + 1) * field.columns)
+                next = row - reach
+            }
+
+            mutating func move(to row: Int) {
+                let columns = field.columns, held = 2 * reach + 1
+                while next <= row + reach {
+                    let from = Self.reflected(next, field.rows), at = (next + held * (reach + 1)) % held * columns
+                    for c in 0..<columns {
+                        let v = log(max(field.bin(from, c), least))
+                        sums[c] += v - logs[at + c]
+                        logs[at + c] = v
+                    }
+                    next += 1
+                }
+                var sum = 0.0
+                for c in -reach...reach { sum += sums[Self.reflected(c, columns)] }
+                for c in 0..<columns {
+                    line[c] = sum / Double(held * held)
+                    sum += sums[Self.reflected(c + reach + 1, columns)] - sums[Self.reflected(c - reach, columns)]
+                }
+            }
+
+            private static func reflected(_ i: Int, _ n: Int) -> Int {
+                let m = ((i % (2 * n)) + 2 * n) % (2 * n)
+                return m < n ? m : 2 * n - 1 - m
+            }
         }
 
         /// The bin at the centre of mass of a disc's power above the background's mean, in the half that is kept.
         func place(_ r: Int, _ c: Int, _ disc: [(Int, Int)], above mean: Double) -> (row: Int, column: Int)? {
             var sum = 0.0, down = 0.0, across = 0.0
             for (a, b) in disc {
-                let v = max(power[((r + a + rows) % rows) * columns + (c + b + columns) % columns] - mean, 0)
+                let v = max(bin((r + a + rows) % rows, (c + b + columns) % columns) - mean, 0)
                 sum += v; down += v * Double(a); across += v * Double(b)
             }
             var row = r, column = c
@@ -201,31 +357,25 @@ public nonisolated enum SpectrumSpots {
             return row >= 0 && row < rows && column >= 0 && column < columns ? (row, column) : nil
         }
 
-        func isTop(_ a: [Double], _ r: Int, _ c: Int) -> Bool {
-            let v = a[r * columns + c]
-            for y in max(r - 1, 0)...min(r + 1, rows - 1) {
-                for x in max(c - 1, 0)...min(c + 1, columns - 1) where a[y * columns + x] > v { return false }
-            }
-            return true
-        }
-
         func value(_ y: Double, _ x: Double) -> Double? {
             let r = Int((y + 0.5).rounded(.down)), c = Int((x + 0.5).rounded(.down))
             guard r >= 0, r < rows, c >= 0, c < columns else { return nil }
-            return power[r * columns + c]
+            return bin(r, c)
         }
 
         /// The highest of the medians of the ring, the arcs, the two halves of the radial line and the streaks, and the number of bins
-        /// behind it.
-        func background(_ row: Int, _ column: Int, radius: Double, disc: [(Int, Int)]) -> Ground? {
+        /// behind it; nil when that of the ring alone is above `limit`.
+        func background(_ row: Int, _ column: Int, radius: Double, disc: [(Int, Int)], below limit: Double) -> Ground? {
             let outer = 2 * spacing, inner = max(Double(spacing) / 2, radius + 3)
             var ring: [Double] = []
             for dy in -outer...outer {
                 for dx in -outer...outer {
                     let d = Double(dy * dy + dx * dx).squareRoot(), r = row + dy, c = column + dx
-                    if d >= inner, d <= Double(outer), r >= 0, r < rows, c >= 0, c < columns { ring.append(power[r * columns + c]) }
+                    if d >= inner, d <= Double(outer), r >= 0, r < rows, c >= 0, c < columns { ring.append(bin(r, c)) }
                 }
             }
+            let middle = ring.count >= 8 ? Self.median(ring) : 0
+            if middle > limit { return nil }
             let f = frequency(row, column), q = (f.row * f.row + f.column * f.column).squareRoot(), angle = atan2(f.row, f.column)
             let yStep = Double(rows) / shorter, xStep = Double(columns) / shorter
             let from = (radius + 3) / q
@@ -245,15 +395,14 @@ public nonisolated enum SpectrumSpots {
             }
             let level = arc(to: min(max(48 / q, 0.7), 1.2), tilt: 0)
             var best: Ground?
-            func offer(_ values: [Double], _ count: Int) {
-                let m = Self.median(values)
+            func offer(_ m: Double, _ count: Int) {
                 if best.map({ (m, count) > ($0.median, $0.count) }) ?? true { best = Ground(median: m, count: count) }
             }
-            if ring.count >= 8 { offer(ring, ring.count) }
-            if level.count >= 8 { offer(level, level.count) }
+            if ring.count >= 8 { offer(middle, ring.count) }
+            if level.count >= 8 { offer(Self.median(level), level.count) }
             for tilt in [-0.15, -0.1, -0.05, 0.05, 0.1, 0.15] {
                 let bins = arc(to: 24 / q, tilt: tilt)
-                if bins.count >= 8 { offer(bins, bins.count) }
+                if bins.count >= 8 { offer(Self.median(bins), bins.count) }
             }
             let length = distance(row, column)
             for sign in [1.0, -1] {
@@ -264,17 +413,17 @@ public nonisolated enum SpectrumSpots {
                                               Double(centreColumn) + at * Double(column - centreColumn) / length) { line.append(v) }
                     u += 1
                 }
-                if line.count >= 4 { offer(line, min(ring.count, level.count)) }
+                if line.count >= 4 { offer(Self.median(line), min(ring.count, level.count)) }
             }
             // Where the background changes across the spot it is read line by line: along the rows and columns (the streaks of a picture's
             // unmatched edges, of line noise and of a strong spot between two bins), and along arcs (a steep slope).
             let k = Int(radius), beside = Array(-outer...outer).filter { abs($0) >= k + 3 }
             var kinds = [
                 byLines(disc.map(\.0)) { j in
-                    beside.compactMap { u in column + u >= 0 && column + u < columns && row + j < rows && row + j >= 0 ? power[(row + j) * columns + column + u] : nil }
+                    beside.compactMap { u in column + u >= 0 && column + u < columns && row + j < rows && row + j >= 0 ? bin(row + j, column + u) : nil }
                 },
                 byLines(disc.map(\.1)) { j in
-                    beside.compactMap { u in row + u >= 0 && row + u < rows && column + j < columns && column + j >= 0 ? power[(row + u) * columns + column + j] : nil }
+                    beside.compactMap { u in row + u >= 0 && row + u < rows && column + j < columns && column + j >= 0 ? bin(row + u, column + j) : nil }
                 }
             ]
             if k > 0 {
@@ -319,6 +468,17 @@ nonisolated enum FLaw {
     static func upperTail(_ x: Double, _ d1: Double, _ d2: Double) -> Double {
         guard x > 0, d1 > 0, d2 > 0 else { return 1 }
         return incompleteBeta(d2 / (d2 + d1 * x), d2 / 2, d1 / 2)
+    }
+
+    /// The ratio whose upper tail is `tail`, within 1e-12 of it.
+    static func ratio(ofTail tail: Double, _ d1: Double, _ d2: Double) -> Double {
+        var low = 0.0, high = 1.0
+        while high < 1e12, upperTail(high, d1, d2) > tail { low = high; high *= 2 }
+        for _ in 0..<60 where high - low > 1e-12 * high {
+            let middle = (low + high) / 2
+            if upperTail(middle, d1, d2) > tail { low = middle } else { high = middle }
+        }
+        return low
     }
 
     /// The regularised incomplete beta function I_x(a, b), by its continued fraction (Lentz; DLMF 8.17.22).
