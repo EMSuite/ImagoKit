@@ -120,7 +120,7 @@ import Testing
     /// What a recorded image has in its reference window: noise in the vacuum beside the crystal, or a saturated pixel. The lattice is 2 % off
     /// the reflections, so noise, whose mean distortion is none, would show.
     @Test(arguments: ["noisy vacuum", "spike"]) func theReferenceIsTheCrystals(_ disturbance: String) throws {
-        let n = 256, g = 0.25, lattice = g / 1.02, grains = noise(n, n, seed: 3).pixels
+        let n = 256, g = disturbance == "spike" ? 0.125 : 0.25, lattice = g / 1.02, grains = noise(n, n, seed: 3).pixels
         var image = (0..<(n * n)).map { (k: Int) -> Double in
             let row = Double(k / n), column = Double(k % n)
             let fringes = cos(2 * Double.pi * lattice * row) + cos(2 * Double.pi * lattice * column)
@@ -130,8 +130,9 @@ import Testing
             return column < 128 ? 1000 + 10 * fringes + grain : grain
         }
         if disturbance == "spike" { image[120 * n + 130] = 65535 }
-        let quarter = GPA.ReferenceWindow(rows: 64..<192, columns: disturbance == "spike" ? 64..<192 : 20..<230)
-        let result = try GPA.analyze(image, rows: n, columns: n, g1: (0, g), g2: (g, 0), reference: quarter)
+        // Eight by eight cells about the spike; two thirds of the other window are vacuum.
+        let window = disturbance == "spike" ? GPA.ReferenceWindow(rows: 88..<152, columns: 98..<162) : .init(rows: 64..<192, columns: 60..<256)
+        let result = try GPA.analyze(image, rows: n, columns: n, g1: (0, g), g2: (g, 0), reference: window)
         print("GPA reference, \(disturbance): \(result.referenceOffset)")
         // GPA writes the strain of a lattice 1.02 times longer as 1 - 1 / 1.02.
         #expect(abs(result.referenceOffset.dRR - 0.0196) <= 1e-3)

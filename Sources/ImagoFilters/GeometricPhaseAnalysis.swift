@@ -41,7 +41,8 @@ public nonisolated enum GeometricPhaseAnalysisError: Error, Equatable, Sendable 
 
 public nonisolated enum GeometricPhaseAnalysis {
     /// A rows x columns window of the image whose mean distortion is taken as zero (the usual GPA reference). Pixels whose fringes are weaker than
-    /// a tenth of what the window usually shows (its 90th percentile) do not count, which leaves out vacuum with its noise.
+    /// a tenth of what the window usually shows (its 75th percentile) do not count, which leaves out vacuum with its noise up to three quarters
+    /// of the window. A saturated pixel spreads over about 1 / sigma pixels and can still set the reference of a window hardly larger than that.
     public nonisolated struct ReferenceWindow: Sendable, Equatable {
         public var rows: Range<Int>
         public var columns: Range<Int>
@@ -203,7 +204,7 @@ public nonisolated enum GeometricPhaseAnalysis {
                       phase1: phases[0], phase2: phases[1], amplitude1: amps[0], amplitude2: amps[1], referenceOffset: off)
     }
 
-    /// The 90th percentile of the amplitude in the window, from at most about 65,000 of its pixels. Not the largest: a spike of the camera
+    /// The 75th percentile of the amplitude in the window, from about 65,000 of its pixels at most (more for a long strip). Not the largest: a spike of the camera
     /// can be a hundred times stronger than the lattice.
     private static func usualAmplitude(_ amplitude: [Double], in window: ReferenceWindow, columns: Int) -> Double {
         let step = max(1, Int((Double(window.rows.count) * Double(window.columns.count) / 65_536).squareRoot().rounded(.up)))
@@ -212,7 +213,7 @@ public nonisolated enum GeometricPhaseAnalysis {
             for j in stride(from: window.columns.lowerBound, to: window.columns.upperBound, by: step) { sample.append(amplitude[i * columns + j]) }
         }
         sample.sort()
-        return sample.isEmpty ? 0 : sample[(sample.count - 1) * 9 / 10]
+        return sample.isEmpty ? 0 : sample[(sample.count - 1) * 3 / 4]
     }
 
     /// `numpy.gradient` along one axis, unit spacing: central differences inside, one-sided on the two edges.

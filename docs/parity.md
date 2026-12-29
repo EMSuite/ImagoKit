@@ -270,10 +270,11 @@ Known differences from Atomap:
 The undiffracted peak is taken out with the mask's own shape (next minor). The image's mean, and brightness that changes slowly, are no
 fringes, but through a wide mask they read as strain: 1.0 % on both normal strains of the drawn cell below at a mask of 0.3 of the lattice
 spacing; without the peak the error there is 0.02 %. Some of a varying brightness still reaches through: a hump ten times as bright as the
-fringes, with a standard deviation of 2.5 lattice steps, now adds up to 0.8 % at 0.3, 4.8 % at 0.4 and 14 % at 0.5 (19.5 % and far more before). At
-the default mask, 0.2, the cell's numbers do not change. A reference window counts the pixels whose fringes are at least a tenth as strong
-as its 90th percentile (next minor), so neither vacuum with its noise nor a saturated pixel sets the strain; an edge of the crystal in the
-window still does, by about 1.5 % in the test's half-empty image.
+fringes, with a standard deviation of 2.5 lattice steps, now adds up to 0.8 % at 0.3, 4.8 % at 0.4 and 14 % at 0.5 (19.5 % and far more
+before). At the default mask, 0.2, the cell's numbers do not change. A reference window counts the pixels whose fringes are at least a tenth
+as strong as its 75th percentile (next minor), so vacuum with its noise does not set the strain while it fills less than three quarters of
+the window, nor does a saturated pixel in a window well over 1 / sigma pixels wide (40 at a fringe of 8 pixels and the default mask); an
+edge of the crystal in the window still does, by about 1.5 % in the test's half-empty image.
 
 ### Known strain
 
