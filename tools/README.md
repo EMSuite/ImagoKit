@@ -31,7 +31,7 @@ the script that writes it. A regenerated fixture that changes is its own commit,
 | `fft1d` | `pins.py` | the complex 1D FFT |
 | `fftsurface` | `pins.py` | `fft2`/`ifft2` with axes and norm, `fftshift` |
 | `filters` | `pins.py` | Gaussian, uniform, difference of Gaussians, Butterworth, windows |
-| `gpa` | `planted.py` | planted lattices with known strain (see `tools/gpa/README.md`) |
+| `gpa` | `planted.py`, `precipitate.py` | planted lattices with known strain; a published simulated image with known atoms (see `tools/gpa/README.md`) |
 | `measure` | `pins.py`, `spline_pins.py` | histograms, line profiles, measurement |
 | `peaks` | `pins.py`, `inf_pins.py` | `peak_local_max` |
 | `peak-footprint-labels` | `pins.py` | `peak_local_max` with `footprint=`, `labels=` and `num_peaks_per_label` |

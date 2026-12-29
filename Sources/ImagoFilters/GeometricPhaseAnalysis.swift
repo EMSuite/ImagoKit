@@ -9,7 +9,7 @@
 //  matrix whose rows are g1, g2, and D_ij = du_i / dr_j. D is returned; strain is its symmetric part, rotation
 //  (D_rc - D_cr) / 2 its antisymmetric part (small-deformation form, no second order terms).
 //
-//  Steps per reflection: FFT (FFTSurface, Float64), Gaussian mask centred on +g (isotropic, sigma in cycles per pixel),
+//  Steps per reflection: FFT (FFTSurface, Float64) without the image's mean, Gaussian mask centred on +g (isotropic, sigma in cycles per pixel),
 //  inverse FFT, multiplication by exp(-2 pi i g . r) (the perfect carrier), phase gradient without unwrapping,
 //  Im(conj(H) grad H) / |H|^2, with grad by central differences (one-sided on the frame edge, as numpy.gradient).
 //  The mask distance is measured on the signed frequency axis (no periodic aliasing). Everything is Float64 on the CPU,
@@ -48,10 +48,11 @@ public nonisolated enum GeometricPhaseAnalysis {
 
     /// Full-size, row-major, `rows * columns` arrays.
     ///
-    /// Tested against planted displacement fields (tools/gpa/planted.py); not yet checked on a recorded dataset with known
-    /// strain. An app that exports it names that method and reference. `validation` keeps the value "none" for that state.
+    /// Tested against planted displacement fields (tools/gpa/planted.py) and on a published simulated image whose atom positions are known
+    /// (tools/gpa/precipitate.py); not yet checked on a recorded dataset with known strain. An app that exports it names that method and
+    /// reference. `validation` keeps the value "none" for that state.
     public nonisolated struct Result: Sendable {
-        /// The value of `validation` while the only check is the planted fields.
+        /// The value of `validation` while no recorded image with known strain has been compared.
         public static let validationNone = "none"
         public let validation: String = "none"
         public var rows: Int
@@ -110,8 +111,10 @@ public nonisolated enum GeometricPhaseAnalysis {
         let sigma = sigmaInLatticeUnits * min(n1, n2)
         let count = rows * columns
 
-        let spectrum: ComplexImage<Double>
+        var spectrum: ComplexImage<Double>
         do { spectrum = try FFTSurface.fft2(ComplexImage(rows: rows, columns: columns, real: image)) } catch { throw E.fftSetup }
+        // The image's mean holds no phase, but it is the strongest term by far: a wide mask let enough of it by to read as 1 % of strain.
+        spectrum.re[0] = 0; spectrum.im[0] = 0
 
         let fr = (0..<rows).map { FFT2DDouble.fftfreq($0, rows) }
         let fc = (0..<columns).map { FFT2DDouble.fftfreq($0, columns) }

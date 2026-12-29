@@ -1,4 +1,6 @@
-# GPA planted truth
+# GPA: planted and known strain
+
+`planted.py` below plants a formula; `precipitate.py`, at the end, takes a strain from known atom positions.
 
 `planted.py` writes lattice images with an analytic displacement field, so a GPA strain implementation can be checked against
 a known answer. numpy only; no upstream pin exists (no Python package ships GPA), the planted field is the reference and the
@@ -23,3 +25,15 @@ conventions, the interior margin and the measured error of a plain numpy GPA (`s
    `P_g = -2 pi g.u`, `D_ij = du_i/dr_j`. If the kit uses another sign, flip it in the wrapper and say so in `docs/parity.md`.
 
 Caveat: small-deformation form only (|D| <= 0.04); second order terms are not planted.
+
+## Known atoms
+
+`precipitate.py` reads one file of a published multislice of a precipitate in strained aluminium (Zenodo, 10.5281/zenodo.3694308, CC BY 4.0) and
+writes the two `precipitate-*` fixtures: the dark-field image, every column's place and the strain of the aluminium lattice. numpy, scipy and h5py.
+
+```sh
+curl -L -o MULTEM0101_STEM_output.hspy https://zenodo.org/records/3694308/files/MULTEM0101_STEM_output.hspy   # 103 MB; the script checks its sha256
+python3 -I tools/gpa/precipitate.py MULTEM0101_STEM_output.hspy
+```
+
+`KnownStrainTests` (GPA) and `KnownPlacesTests` (`ImagoColumns`) read them; the measured errors are in `docs/parity.md`, "Known strain".
