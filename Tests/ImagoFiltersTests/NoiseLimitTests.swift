@@ -161,12 +161,19 @@ import Testing
         #expect(try ObjectDetection.separate(d.mask, rows: 256, columns: 256).count == 2)
     }
 
-    /// Levelling an unevenly lit picture (its corners six noise units below its centre) keeps the rate: no objects in the corners.
-    @Test func anUnevenBackgroundHoldsNoObjects() throws {
+    /// Levelling keeps the rate for a bowl (corners six noise units below the centre), a wave and a hump off the centre.
+    @Test(arguments: 0..<3) func anUnevenBackgroundHoldsNoObjects(_ shape: Int) throws {
+        func background(_ y: Float, _ x: Float) -> Float {
+            switch shape {
+            case 0: -3 * (y * y + x * x)
+            case 1: 5 * sin(5.66 * x)
+            default: 10 * exp(-((y - 0.4) * (y - 0.4) + (x + 0.3) * (x + 0.3)) / 0.405)
+            }
+        }
         var pictures = 0
         for seed in 1...40 as ClosedRange<UInt64> {
             var a = normal(256 * 256, seed: seed)
-            for r in 0..<256 { for c in 0..<256 { a[r * 256 + c] -= 3 * (pow(Float(r) / 128 - 1, 2) + pow(Float(c) / 128 - 1, 2)) } }
+            for r in 0..<256 { for c in 0..<256 { a[r * 256 + c] += background(Float(r) / 128 - 1, Float(c) / 128 - 1) } }
             if try ObjectDetection.find(a, rows: 256, columns: 256, settings: .init(unevenBackground: true, falseAlarmRate: 0.05)) != nil { pictures += 1 }
         }
         #expect(pictures <= 5, "\(pictures) of 40")

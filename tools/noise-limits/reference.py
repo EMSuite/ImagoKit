@@ -106,7 +106,8 @@ def shape(y, x):
 
 def background(im, scale):
     """A surface of second order through the block means (blocks of a quarter of `scale`), and on it the median of what is left within
-    2 * scale, smoothed by a block, bilinear between. Without the surface the median would bend off at the picture's edges."""
+    2 * scale, smoothed by a block, bilinear between. Without the surface the median would bend off at the picture's edges. The
+    median is taken three times, each time of what the last left over: one alone leaves a wave of ten times its width or a broad hump."""
     k = max(1, scale // 4)
     H, W = im.shape
     blocks = lambda a: np.add.reduceat(np.add.reduceat(a, np.arange(0, H, k), 0), np.arange(0, W, k), 1)
@@ -125,8 +126,11 @@ def background(im, scale):
     r = 2 * scale // k
     y, x = np.mgrid[-r : r + 1, -r : r + 1]
     pad = max(0, min(r + 4, min(q.shape) - 1))  # carried on past the edge along its slope, not mirrored
-    q = ndi.median_filter(np.pad(q, pad, mode="reflect", reflect_type="odd"), footprint=y * y + x * x <= r * r, mode="nearest")
-    q = ndi.gaussian_filter(q, 1)[pad : q.shape[0] - pad, pad : q.shape[1] - pad]
+    ring = y * y + x * x <= r * r
+    left, q = q, np.zeros(q.shape)
+    for _ in range(3):
+        m = ndi.median_filter(np.pad(left - q, pad, mode="reflect", reflect_type="odd"), footprint=ring, mode="nearest")
+        q = q + ndi.gaussian_filter(m, 1)[pad : m.shape[0] - pad, pad : m.shape[1] - pad]
     y, x = (np.arange(H) + 0.5) / k - 0.5, (np.arange(W) + 0.5) / k - 0.5
     left = ndi.map_coordinates(q, np.meshgrid(y, x, indexing="ij"), order=1, mode="nearest")
     y, x = np.meshgrid((np.arange(H) + 0.5) * 2 / H - 1, (np.arange(W) + 0.5) * 2 / W - 1, indexing="ij")

@@ -18,9 +18,10 @@
 //  bins: pass its axis windows. The rings of a film must be wider than about 4 bins: of 24 pictures with rings 4 bins wide at the edge of
 //  the spectrum, 7 gave a false spot; with 8 bins none did, for lenses with an axis ratio up to 1.1. Take the transform before any
 //  smoothing: a Gaussian of 3 pixels leaves nothing at the outer frequencies but the window's leakage, which is no noise. Use a window when
-//  a straight edge crosses the picture: without one its streak gives spots. The 200 strongest maxima for each disc size are tried, so a
-//  spectrum with more spots does not give them all. No Python package has this method; tools/noise-limits/reference.py is a second writing
-//  of it on SciPy, and the pins compare the two.
+//  a straight edge crosses the picture: without one its streak gives spots. Use one to see weak spots beside a strong one, too: without it
+//  they drown in the strong one's streaks, which count as background. The 200 strongest maxima for each disc size are tried, so a spectrum
+//  with more spots does not give them all. No Python package has this method; tools/noise-limits/reference.py is a second writing of it on
+//  SciPy, and the pins compare the two.
 
 import Foundation
 import ImagoCore

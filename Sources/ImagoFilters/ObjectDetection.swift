@@ -25,10 +25,13 @@
 //    6. Objects under half the typical height (`leastHeight`) are counted in `weaker` and left out: scratches and wrinkles of a support
 //       are real, but seldom what is asked for. Heights are read as in steps 4 and 5; the typical height is the median over the area of
 //       the typical objects of step 3. Where contrast follows thickness (HAADF, mass-thickness contrast of spheres) small particles are
-//       low, and those under half the typical size are left out too: a size distribution needs `leastHeight` 0.
+//       low, and those under half the typical size are left out too: a size distribution needs `leastHeight` 0. An outline at half height
+//       is a disc's own edge, but only 0.87 of a sphere's radius.
 //  An uneven background is a choice of the caller (`unevenBackground`), as in ImageJ and ParticleSpy: then each picture is first levelled
 //  by a surface of second order and the median of its surroundings, at the scale that gives the sharpest outlines. Objects wider than about
-//  twice that scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background.
+//  twice that scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background. The rate holds on a
+//  background that changes slowly against that scale (a slope, a bowl, a lens's fall-off); a high hump gives a few false objects more, and
+//  a step, or a wave shorter than about nine times the finest scale, always some, large and faint.
 //
 //  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Strongly skewed,
 //  correlated noise is found as objects: the speckle of a dark-field picture of an amorphous film always, the sum of ten such pictures at
@@ -37,8 +40,8 @@
 //  area; two units high they raise it by 6 % at a tenth of the area, 17 % at a fifth and 39 % at 30 %. From about 40 % on there is no
 //  longer a background to measure. A picture without any noise (a simulation) has no such limit and gives nil: threshold it. A small group
 //  of small objects close together, three to five noise units high, can come back as one: give the smoothing then. Pictures of few counts
-//  are smoothed over at least 50 counts. No Python package has this method whole: tools/noise- limits/reference.py is a second writing of
-//  it on SciPy, and the pins compare the two.
+//  are smoothed over at least 50 counts. No Python package has this method whole: tools/noise-limits/reference.py is a second writing of it
+//  on SciPy, and the pins compare the two.
 
 import Foundation
 import ImagoCore
@@ -64,6 +67,7 @@ public nonisolated enum ObjectDetection {
         /// How high an object must be against the typical one, 0 to 1. Weaker ones are counted in `Detection.weaker`; 0 returns them too.
         /// The typical height is the median over the area of the objects that reach half of `Detection.contrast`.
         /// Use 0 for a size distribution where contrast follows thickness: a sphere under about half the typical size is a weaker one.
+        /// A sphere's outline at half its height has 0.87 of its radius.
         public var leastHeight: Double
 
         public init(side: Side? = nil, smoothing: Double? = nil, unevenBackground: Bool = false, falseAlarmRate: Double = 0.01,
@@ -105,8 +109,8 @@ public nonisolated enum ObjectDetection {
     public static let smoothings: [Double] = [1, 2, 4, 8, 16, 32]
 
     /// The objects of a picture (row-major `rows` × `columns`), or nil when nothing stands above its noise. Seconds of work on 2048 x 2048
-    /// pixels, up to about a minute on 4096 x 4096 with tens of thousands of objects, on every core: call it off the main actor. A
-    /// cancelled task stops it.
+    /// pixels, up to about a minute on 4096 x 4096 with tens of thousands of objects, twice that with `unevenBackground`, on every core:
+    /// call it off the main actor. A cancelled task stops it.
     public static func find(_ pixels: [Float], rows: Int, columns: Int, settings: Settings = Settings()) throws -> Detection? {
         guard rows > 0, columns > 0, pixels.count == ImagoSize.area(rows, columns) else { throw FilterError.shape }
         guard pixels.allSatisfy(\.isFinite) else { throw FilterError.parameter("pixel that is not finite") }
@@ -624,7 +628,8 @@ public nonisolated enum ObjectDetection {
 
     /// A surface of second order through the block means (blocks of a quarter of `scale`), and on it the median of what is left within 2 ·
     /// `scale`, smoothed by a block, bilinear between the blocks' centres. Without the surface the median bends off at the picture's edges,
-    /// and the corners of an unevenly lit picture come out as objects. Past the picture's edge the background goes on along its slope
+    /// and the corners of an unevenly lit picture come out as objects. The median is taken three times, each time of what the last left
+    /// over: one alone leaves a wave of ten times its width or a broad hump. Past the picture's edge the background goes on along its slope
     /// (NumPy's `reflect_type="odd"`).
     private static func background(_ a: [Float], _ rows: Int, _ columns: Int, scale: Int) throws -> [Float] {
         let k = max(1, scale / 4), h = (rows + k - 1) / k, w = (columns + k - 1) / k
@@ -637,38 +642,14 @@ public nonisolated enum ObjectDetection {
         func middle(_ i: Int, _ n: Int) -> Double { Double(i * k + min((i + 1) * k, n)) / Double(n) - 1 }
         let surface = surface(through: sum, rows: h, columns: w, y: (0..<h).map { middle($0, rows) }, x: (0..<w).map { middle($0, columns) })
         for r in 0..<h { for c in 0..<w { sum[r * w + c] -= value(of: surface, middle(r, rows), middle(c, columns)) } }
-        let reach = 2 * scale / k, pad = max(0, min(reach + 4, min(h, w) - 1)), ph = h + 2 * pad, pw = w + 2 * pad
-        // Rows first, then columns, as NumPy pads its axes.
-        var padded = [Double](repeating: 0, count: ph * pw)
-        for r in 0..<h { for c in 0..<w { padded[(r + pad) * pw + c + pad] = sum[r * w + c] } }
-        for i in 0..<pad {
-            for c in pad..<(pad + w) {
-                padded[(pad - 1 - i) * pw + c] = 2 * padded[pad * pw + c] - padded[(pad + 1 + i) * pw + c]
-                padded[(pad + h + i) * pw + c] = 2 * padded[(pad + h - 1) * pw + c] - padded[(pad + h - 2 - i) * pw + c]
-            }
-        }
-        for r in 0..<ph {
-            for i in 0..<pad {
-                padded[r * pw + pad - 1 - i] = 2 * padded[r * pw + pad] - padded[r * pw + pad + 1 + i]
-                padded[r * pw + pad + w + i] = 2 * padded[r * pw + pad + w - 1] - padded[r * pw + pad + w - 2 - i]
-            }
-        }
+        let reach = 2 * scale / k
         var disc: [(Int, Int)] = []
         for y in -reach...reach { for x in -reach...reach where y * y + x * x <= reach * reach { disc.append((y, x)) } }
-        let lines = try inParallel(ph) { [disc, padded] r in
-            var window = [Double](repeating: 0, count: disc.count), line = [Double](repeating: 0, count: pw)
-            for c in 0..<pw {
-                for (i, (y, x)) in disc.enumerated() { window[i] = padded[min(max(r + y, 0), ph - 1) * pw + min(max(c + x, 0), pw - 1)] }
-                window.sort()
-                line[c] = window[disc.count / 2]
-            }
-            return line
+        var q = [Double](repeating: 0, count: sum.count)
+        for _ in 0..<3 {
+            let more = try middles(zip(sum, q).map { $0 - $1 }, h, w, disc, reach: reach)
+            for i in q.indices { q[i] += more[i] }
         }
-        try Task.checkCancellation()
-        let middle = Array(lines.joined())
-        let smooth = try SeparableFilters.gaussianFilter(middle, rows: ph, columns: pw, sigma: (1, 1))
-        var q = sum
-        for r in 0..<h { for c in 0..<w { q[r * w + c] = smooth[(r + pad) * pw + c + pad] } }
         func places(_ n: Int, _ blocks: Int) -> [(Int, Int, Double)] {
             (0..<n).map { i in
                 let p = min(max((Double(i) + 0.5) / Double(k) - 0.5, 0), Double(blocks - 1)), low = Int(p)
@@ -687,6 +668,38 @@ public nonisolated enum ObjectDetection {
             }
         }
         return out
+    }
+
+    /// The median of `a` within the disc, smoothed by one.
+    private static func middles(_ a: [Double], _ h: Int, _ w: Int, _ disc: [(Int, Int)], reach: Int) throws -> [Double] {
+        let pad = max(0, min(reach + 4, min(h, w) - 1)), ph = h + 2 * pad, pw = w + 2 * pad
+        // Rows first, then columns, as NumPy pads its axes.
+        var padded = [Double](repeating: 0, count: ph * pw)
+        for r in 0..<h { for c in 0..<w { padded[(r + pad) * pw + c + pad] = a[r * w + c] } }
+        for i in 0..<pad {
+            for c in pad..<(pad + w) {
+                padded[(pad - 1 - i) * pw + c] = 2 * padded[pad * pw + c] - padded[(pad + 1 + i) * pw + c]
+                padded[(pad + h + i) * pw + c] = 2 * padded[(pad + h - 1) * pw + c] - padded[(pad + h - 2 - i) * pw + c]
+            }
+        }
+        for r in 0..<ph {
+            for i in 0..<pad {
+                padded[r * pw + pad - 1 - i] = 2 * padded[r * pw + pad] - padded[r * pw + pad + 1 + i]
+                padded[r * pw + pad + w + i] = 2 * padded[r * pw + pad + w - 1] - padded[r * pw + pad + w - 2 - i]
+            }
+        }
+        let lines = try inParallel(ph) { [disc, padded] r in
+            var window = [Double](repeating: 0, count: disc.count), line = [Double](repeating: 0, count: pw)
+            for c in 0..<pw {
+                for (i, (y, x)) in disc.enumerated() { window[i] = padded[min(max(r + y, 0), ph - 1) * pw + min(max(c + x, 0), pw - 1)] }
+                window.sort()
+                line[c] = window[disc.count / 2]
+            }
+            return line
+        }
+        try Task.checkCancellation()
+        let smooth = try SeparableFilters.gaussianFilter(Array(lines.joined()), rows: ph, columns: pw, sigma: (1, 1))
+        return (0..<h).flatMap { r in (0..<w).map { smooth[(r + pad) * pw + $0 + pad] } }
     }
 
     /// 1, y, x, y², yx and x² with the factors `s`.

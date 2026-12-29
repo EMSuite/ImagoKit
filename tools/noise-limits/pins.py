@@ -57,6 +57,7 @@ scenes = {
     # Its weak parts lie below the limit; and faint lines beside two discs, which do not choose the smoothing.
     "faint-disc": (picture(0.7 * disc(80, 70, 10) + own(0), 8, 100), {}),
     "bowl": (picture(3 * disc(60, 70, 9) - 4 * ((y / 80 - 1) ** 2 + (x / 80 - 1) ** 2) + own(1), 8, 120), dict(uneven=True)),
+    "wave": (picture(3 * disc(60, 70, 9) + 4 * np.sin(2 * np.pi * x / 142) + own(2), 8, 120), dict(uneven=True)),
     "faint-lines": (picture(np.where(two > 0, 8, 2.0 * (y % 32 < 2)) + own(0), 8, 100), {}),
     "counts": ((rng.poisson(0.4 + 1.6 * disc(80, 80, 24))).astype(np.uint8), {}),
     "hot-pixels": (np.where(rng.random((N, N)) < 0.002, 255, picture(2 * disc(80, 80, 18) + g())).astype(np.uint8), {}),

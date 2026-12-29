@@ -297,9 +297,11 @@ ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, e
   at most). The tests hold five of these kinds to it. It does not hold for strongly skewed, correlated noise: the speckle of a dark-field
   picture of an amorphous film gave objects in 100 of 100 pictures, the sum of three such pictures in 24, of ten in 2; counts of 0.02 a
   pixel, smoothed before, in 22 of 100.
-- **An uneven background** (`unevenBackground`) keeps the rate: at a stated 5 in 100, 200 pictures of 256 x 256 of noise gave an object in 7
-  when flat, 7 on a ramp of 5 noise units, 7 on a bowl 8.6 units deep and 9 with 900 counts a pixel and corners 20 % darker. Offsets for
-  each scan line as strong as the noise break it: 37 of 200 without levelling, 30 with it.
+- **An uneven background** (`unevenBackground`), noise alone, 200 pictures of 256 x 256 at a stated 5 in 100: an object in 8 when flat, 8 on a
+  ramp of 5 noise units, 8 on a bowl 8 units deep, 7 and 9 on a lens's cos⁴ fall-off (corners 6 and 12 units lower), 3 on a wave of ±5
+  units with a period of 142 pixels. A hump 10 units high off the centre is a little too much: 15 there, and at a stated 1 in 100 it gave
+  7 of 200, and 4 of 60 at 512 x 512. A step always leaves a false object (40 of 40). Offsets for each scan line as strong as the noise
+  gave an object in 37 of 200 without levelling, about as many with it.
 - **Precipitates:** no public picture with hand outlines was at hand; the shapes above are planted ones.
 - **Weak phase contrast is not found.** CdSe at this dose has almost no mean contrast against carbon, only fringes: mostly nothing is
   reported. For the same reason about a quarter of the gold patches give nothing, and a gold particle is often outlined in part or in pieces.
@@ -308,8 +310,9 @@ ImageJ 1.54p on the *seen* pictures, three usual recipes on the 8-bit picture, e
 - **Weaker objects are counted, not returned:** those under half the typical height (`Settings.leastHeight`, 0 returns them all) are in
   `Detection.weaker`. On the TiO2 pictures these are 20 to 250 wrinkles and scratches of the support a picture. **Where contrast follows
   thickness** (HAADF, mass-thickness contrast) a small sphere is a low one and is left out too: of 240 planted spheres with a spread of
-  0.2, 0.3, 0.4 and 0.5 in ln(radius), 240, 235, 205 and 178 were returned, and their mean radius read 10.1, 10.3, 11.0 and 12.0 pixels
-  for a true 10.1, 10.2, 10.3 and 10.4. With `leastHeight` 0, 239 or 240 came back each time: use it for a size distribution.
+  0.2, 0.3, 0.4 and 0.5 in ln(radius), 239, 229, 208 and 168 were returned, with `leastHeight` 0 all but 0 to 2: use that for a size
+  distribution. **An outline at half height is a flat disc's edge, but lies at 0.87 of a sphere's radius:** the true mean radii of 10.0,
+  10.1, 10.2 and 10.5 pixels read 8.7, 8.8, 9.0 and 9.2 with `leastHeight` 0, and 8.7, 9.0, 9.6 and 10.9 at the default.
 - **A weaker particle near a stronger one** has its own outline from a gap of about 3 pixels on; in contact with one more than twice as
   high it counts as that one's edge. In 450 planted pairs both were found in 448 with `leastHeight` 0 (weaker discs of radius 5, 8 and 14,
   gaps of 3, 6 and 12 pixels, heights of 20 and 9, 20 and 5, 12 and 4, 6 and 2.5, 60 and 10 noise units).
@@ -332,7 +335,8 @@ Hann window, and none on a ramp or a bowl of uneven illumination without a windo
   without a window and in none with a Hann window. An offset for each scan line gave one in 1 of 40 or fewer.
 - **A strong lattice** that does not fit the frame a whole number of times leaks along its rows and columns; each spot is read against
   them. A wave 1, 3 and 10 times as strong as the noise and half a bin off gave one spot and no other in all of 48 planted pictures, and
-  columns of atoms at 20 to 10,000 counts no spot off their lattice in 18.
+  columns of atoms at 20 to 10,000 counts no spot off their lattice in 18. Weak spots on a strong one's row or column drown in its streaks
+  without a window: use one to see them.
 - **At most 200 maxima** of each disc size are tried, the strongest first.
 - **A spot's place** is the centre of mass of its power above the background: the wave's own bin in all of 96 planted pictures of waves.
 
