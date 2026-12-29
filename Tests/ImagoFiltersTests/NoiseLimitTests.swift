@@ -161,6 +161,17 @@ import Testing
         #expect(try ObjectDetection.separate(d.mask, rows: 256, columns: 256).count == 2)
     }
 
+    /// Levelling an unevenly lit picture (its corners six noise units below its centre) keeps the rate: no objects in the corners.
+    @Test func anUnevenBackgroundHoldsNoObjects() throws {
+        var pictures = 0
+        for seed in 1...40 as ClosedRange<UInt64> {
+            var a = normal(256 * 256, seed: seed)
+            for r in 0..<256 { for c in 0..<256 { a[r * 256 + c] -= 3 * (pow(Float(r) / 128 - 1, 2) + pow(Float(c) / 128 - 1, 2)) } }
+            if try ObjectDetection.find(a, rows: 256, columns: 256, settings: .init(unevenBackground: true, falseAlarmRate: 0.05)) != nil { pictures += 1 }
+        }
+        #expect(pictures <= 5, "\(pictures) of 40")
+    }
+
     /// Smoothing flattens a small disc more than a large one: of the same height, neither is the weaker.
     @Test func smallDiscsOfTheSameHeightAreNotWeaker() throws {
         let a = planted(256, noise: 31, 6) { r, c in
@@ -283,6 +294,34 @@ import Testing
             }
             let spots = try SpectrumSpots.find(power: p, rows: n, columns: n)
             #expect(spots.map(\.row) == [n / 2 + row] && spots.map(\.column) == [n / 2 + column], "seed \(seed): \(spots)")
+        }
+    }
+
+    /// A strong lattice seldom fits the frame a whole number of times, and leaks along its row and column: one spot, no others.
+    @Test(arguments: [1.0, 3, 10]) func aStrongWaveBetweenBinsLeavesNoOtherSpots(_ strength: Double) throws {
+        let n = 256
+        /// The transform of a wave of `f` periods over n pixels, bin by bin.
+        func wave(_ f: Double) -> [(re: Double, im: Double)] {
+            (0..<n).map { k in
+                (0..<n).reduce(into: (re: 0, im: 0)) { sum, i in
+                    let t = 2 * Double.pi * (f - Double(k - n / 2)) * Double(i) / Double(n)
+                    sum.re += cos(t); sum.im += sin(t)
+                }
+            }
+        }
+        let up = (wave(40.5), wave(30.5)), down = (wave(-40.5), wave(-30.5))
+        for seed in 1...6 as ClosedRange<UInt64> {
+            let a = normal(n * n, seed: seed), b = normal(n * n, seed: seed &+ 1000)
+            let p = (0..<n * n).map { (i: Int) -> Double in
+                let r = i / n, c = i % n, j = ((n - r) % n) * n + (n - c) % n, first = min(i, j)
+                let (y, x, v, u) = (up.0[r], up.1[c], down.0[r], down.1[c]), scale = strength / 2 / Double(n)
+                let re = Double(a[first]) / 2.0.squareRoot() + scale * (y.re * x.re - y.im * x.im + v.re * u.re - v.im * u.im)
+                let im = (i <= j ? 1 : -1) * Double(b[first]) / 2.0.squareRoot() + scale * (y.re * x.im + y.im * x.re + v.re * u.im + v.im * u.re)
+                return re * re + im * im
+            }
+            let spots = try SpectrumSpots.find(power: p, rows: n, columns: n)
+            #expect(spots.count == 1, "seed \(seed): \(spots.count)")
+            #expect(spots.allSatisfy { (168...169).contains($0.row) && (158...159).contains($0.column) })
         }
     }
 

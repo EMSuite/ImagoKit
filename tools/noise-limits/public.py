@@ -114,11 +114,12 @@ def noise_picture(kind, seed, n):
         return np.fft.ifft2(np.fft.fft2(g) * wave).real + 0.3 * rng.normal(size=(n, n))
     return {"white": lambda: g, "correlated": lambda: ndi.gaussian_filter(g, 1.5, mode="wrap"), "clipped": lambda: np.maximum(g, 0),
             "rounded": lambda: np.rint(g), "0.1 counts": lambda: rng.poisson(0.1, (n, n)), "1 count": lambda: rng.poisson(1, (n, n)),
-            "ramp": lambda: g + 5 * x, "bowl": lambda: g - 12 * ((y - 0.4) ** 2 + (x - 0.4) ** 2)}[kind]().astype(float)
+            "ramp": lambda: g + 5 * x, "bowl": lambda: g - 12 * ((y - 0.4) ** 2 + (x - 0.4) ** 2),
+            "scan lines": lambda: g + rng.normal(size=(n, 1)), "vignette": lambda: rng.poisson(900 * (1 - 0.1 * ((2 * y - 1) ** 2 + (2 * x - 1) ** 2)))}[kind]().astype(float)
 
 
 def has_object(case):
-    return ref.find(noise_picture(*case).astype(np.float32), rate=0.05) is not None
+    return ref.find(noise_picture(*case[:3]).astype(np.float32), rate=0.05, uneven=case[3]) is not None
 
 
 def has_spot(case):
@@ -130,7 +131,9 @@ def has_spot(case):
 
 def noise(pool, count=200):
     for kind in ("white", "correlated", "clipped", "rounded", "0.1 counts", "1 count"):
-        print(f"objects, {kind}: {sum(pool.map(has_object, [(kind, s, 128) for s in range(count)], chunksize=8))} of {count}", flush=True)
+        print(f"objects, {kind}: {sum(pool.map(has_object, [(kind, s, 128, False) for s in range(count)], chunksize=8))} of {count}", flush=True)
+    for kind in ("white", "ramp", "bowl", "vignette", "scan lines"):
+        print(f"objects, uneven background, {kind}: {sum(pool.map(has_object, [(kind, s, 256, True) for s in range(count)], chunksize=8))} of {count}", flush=True)
     for hann, kinds in ((False, ("white", "correlated", "1 count", "ramp", "bowl", "film")), (True, ("white", "correlated", "1 count", "film"))):
         for kind in kinds:
             n = sum(pool.map(has_spot, [(kind, s, 256, hann) for s in range(count)], chunksize=8))

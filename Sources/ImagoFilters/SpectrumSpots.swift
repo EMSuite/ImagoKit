@@ -9,16 +9,18 @@
 //  bin, and over discs of radius 1.5 and 3 bins for the broader spots of small particles, is divided by the background: the highest of the
 //  medians of a ring around it, of arcs through it at its own distance from the centre, level and tilted by up to 0.15 (so the rings of an
 //  amorphous film are background, those of an astigmatic lens too), and of the line through the centre on either side of it. Where the
-//  background changes across the disc it is also read line by line: along rows and columns near an axis (the streaks of the picture's
-//  edges, line noise) and along arcs (a steep slope); a few bright bins among dark ones then count as fewer. The ratio of two such means
-//  follows an F law; its upper tail, times the number of bins and discs tried, is the expected number of such spots in noise alone.
+//  background changes across the disc it is also read line by line: along rows and columns (the streaks of the picture's edges, of line
+//  noise and of a strong spot that lies between two bins) and along arcs (a steep slope); a few bright bins among dark ones then count as
+//  fewer. The ratio of two such means follows an F law; its upper tail, times the number of bins and discs tried, is the expected number of
+//  such spots in noise alone.
 //
 //  LIMITS. The law asks for a whole transform (no zero padding) of noise that is even over the picture. A taper correlates neighbouring
 //  bins: pass its axis windows. The rings of a film must be wider than about 4 bins: of 24 pictures with rings 4 bins wide at the edge of
 //  the spectrum, 7 gave a false spot; with 8 bins none did, for lenses with an axis ratio up to 1.1. Take the transform before any
 //  smoothing: a Gaussian of 3 pixels leaves nothing at the outer frequencies but the window's leakage, which is no noise. Use a window when
-//  a straight edge crosses the picture: without one its streak gives spots. No Python package has this method; tools/noise-
-//  limits/reference.py is a second writing of it on SciPy, and the pins compare the two.
+//  a straight edge crosses the picture: without one its streak gives spots. The 200 strongest maxima for each disc size are tried, so a
+//  spectrum with more spots does not give them all. No Python package has this method; tools/noise-limits/reference.py is a second writing
+//  of it on SciPy, and the pins compare the two.
 
 import Foundation
 import ImagoCore
@@ -263,20 +265,17 @@ public nonisolated enum SpectrumSpots {
                 }
                 if line.count >= 4 { offer(line, min(ring.count, level.count)) }
             }
-            // Where the background changes across the spot it is read line by line: along the rows and columns near an axis (the streaks of
-            // a picture's unmatched edges, line noise), and along arcs (a steep slope).
+            // Where the background changes across the spot it is read line by line: along the rows and columns (the streaks of a picture's
+            // unmatched edges, of line noise and of a strong spot between two bins), and along arcs (a steep slope).
             let k = Int(radius), beside = Array(-outer...outer).filter { abs($0) >= k + 3 }
-            var kinds: [Ground?] = []
-            if abs(row - centreRow) <= spacing {
-                kinds.append(byLines(disc.map(\.0)) { j in
+            var kinds = [
+                byLines(disc.map(\.0)) { j in
                     beside.compactMap { u in column + u >= 0 && column + u < columns && row + j < rows && row + j >= 0 ? power[(row + j) * columns + column + u] : nil }
-                })
-            }
-            if abs(column - centreColumn) <= spacing {
-                kinds.append(byLines(disc.map(\.1)) { j in
+                },
+                byLines(disc.map(\.1)) { j in
                     beside.compactMap { u in row + u >= 0 && row + u < rows && column + j < columns && column + j >= 0 ? power[(row + u) * columns + column + j] : nil }
-                })
-            }
+                }
+            ]
             if k > 0 {
                 let turns = (k + 3...24).flatMap { [Double($0) / q, -Double($0) / q] }
                 let far = disc.map { (a, b) -> Int in

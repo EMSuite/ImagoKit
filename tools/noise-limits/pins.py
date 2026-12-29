@@ -56,6 +56,7 @@ scenes = {
     "weak-far-from-strong, all": (picture(20 * np.maximum(disc(35, 35, 18), disc(120, 40, 18)) + 5 * disc(60, 120, 9) + 14 * disc(125, 120, 4) + h(), 6, 60), dict(least_height=0)),
     # Its weak parts lie below the limit; and faint lines beside two discs, which do not choose the smoothing.
     "faint-disc": (picture(0.7 * disc(80, 70, 10) + own(0), 8, 100), {}),
+    "bowl": (picture(3 * disc(60, 70, 9) - 4 * ((y / 80 - 1) ** 2 + (x / 80 - 1) ** 2) + own(1), 8, 120), dict(uneven=True)),
     "faint-lines": (picture(np.where(two > 0, 8, 2.0 * (y % 32 < 2)) + own(0), 8, 100), {}),
     "counts": ((rng.poisson(0.4 + 1.6 * disc(80, 80, 24))).astype(np.uint8), {}),
     "hot-pixels": (np.where(rng.random((N, N)) < 0.002, 255, picture(2 * disc(80, 80, 18) + g())).astype(np.uint8), {}),
@@ -95,6 +96,7 @@ for name, im, taper in (
     ("on-axis-hann", h() + wave(0.5, 1 / N, 30 / N), han),
     ("line-noise", h() + 1.5 * later.normal(size=(N, 1)) + wave(0.5, 25 / N, 35 / N), None),
     ("grainy", own(0) + 1.5 * np.exp(-((y - 80) ** 2 + (x - 80) ** 2) / 200) * np.cos(2 * np.pi * 25 * x / N), None),
+    ("strong-between-bins", own(0) + 4 * np.cos(2 * np.pi * (25.5 * y + 20.5 * x) / N), None),
     ("ramp", g() + 0.03 * x + 0.02 * y + 0.0004 * x * y, None),
     ("astigmatic-film", np.fft.ifft2(np.fft.fft2(g()) * np.sin(np.pi * 16 * ((1.1 * np.fft.fftfreq(N)[:, None]) ** 2 + np.fft.fftfreq(N)[None] ** 2) + 0.4)).real, None),
     ("tapered", wave(0.35, 0.11, 0.21) + g(), han),

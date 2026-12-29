@@ -100,19 +100,37 @@ def edge_factor(n, sigma):
     return f
 
 
+def shape(y, x):
+    return np.stack([np.ones(np.broadcast(y, x).shape), y + 0 * x, x + 0 * y, y * y + 0 * x, y * x, x * x + 0 * y], -1)
+
+
 def background(im, scale):
-    """The median of the block means within 2 * scale (blocks of a quarter of it), smoothed by a block, bilinear between."""
+    """A surface of second order through the block means (blocks of a quarter of `scale`), and on it the median of what is left within
+    2 * scale, smoothed by a block, bilinear between. Without the surface the median would bend off at the picture's edges."""
     k = max(1, scale // 4)
     H, W = im.shape
     blocks = lambda a: np.add.reduceat(np.add.reduceat(a, np.arange(0, H, k), 0), np.arange(0, W, k), 1)
     q = blocks(im.astype(float)) / blocks(np.ones(im.shape))
+    middle = lambda n: (np.arange(0, n, k) + np.minimum(np.arange(0, n, k) + k, n)) / n - 1  # the blocks' centres, -1 to 1 over the picture
+    yc, xc = np.meshgrid(middle(H), middle(W), indexing="ij")
+    A, use = shape(yc, xc).reshape(-1, 6), np.ones(q.size, bool)
+    surface = np.zeros(6)
+    for _ in range(6):  # without the blocks that stand out: objects
+        if min(q.shape) < 3 or use.sum() < 12:
+            break
+        surface = np.linalg.solve(A[use].T @ A[use], A[use].T @ q.ravel()[use])
+        off = np.abs(q.ravel() - A @ surface)
+        use = off <= 2.5 * 1.4826 * np.median(off)
+    q = q - (A @ surface).reshape(q.shape)
     r = 2 * scale // k
     y, x = np.mgrid[-r : r + 1, -r : r + 1]
     pad = max(0, min(r + 4, min(q.shape) - 1))  # carried on past the edge along its slope, not mirrored
     q = ndi.median_filter(np.pad(q, pad, mode="reflect", reflect_type="odd"), footprint=y * y + x * x <= r * r, mode="nearest")
     q = ndi.gaussian_filter(q, 1)[pad : q.shape[0] - pad, pad : q.shape[1] - pad]
     y, x = (np.arange(H) + 0.5) / k - 0.5, (np.arange(W) + 0.5) / k - 0.5
-    return ndi.map_coordinates(q, np.meshgrid(y, x, indexing="ij"), order=1, mode="nearest").astype(np.float32)
+    left = ndi.map_coordinates(q, np.meshgrid(y, x, indexing="ij"), order=1, mode="nearest")
+    y, x = np.meshgrid((np.arange(H) + 0.5) * 2 / H - 1, (np.arange(W) + 0.5) * 2 / W - 1, indexing="ij")
+    return (left + shape(y, x) @ surface).astype(np.float32)
 
 
 def despiked(im):
@@ -429,13 +447,11 @@ def spots(power, taper=None, rate=0.01, spacing=8, excluded=6, candidates=200):
                 if k2.sum() >= 4:
                     found.append((np.median(P[yy[k2], xx[k2]]), min(ring.size, arc.size), 1.0))
             # Where the background changes across the disc it is read line by line, weighted as the disc weighs its bins: along the rows and
-            # columns near an axis (the streaks of a picture's unmatched edges, line noise), and along arcs (a steep slope).
+            # columns (the streaks of a picture's unmatched edges, of line noise and of a strong spot), and along arcs (a steep slope).
             u = np.concatenate([np.arange(-2 * spacing, -k - 2), np.arange(k + 3, 2 * spacing + 1)])
             kinds = []
-            if abs(a - cy) <= spacing:
-                kinds.append(([o[0] for o in disc], lambda j: (np.full(u.size, a + j), b + u)))
-            if abs(b - cx) <= spacing:
-                kinds.append(([o[1] for o in disc], lambda j: (a + u, np.full(u.size, b + j))))
+            kinds.append(([o[0] for o in disc], lambda j: (np.full(u.size, a + j), b + u)))
+            kinds.append(([o[1] for o in disc], lambda j: (a + u, np.full(u.size, b + j))))
             if k:
                 far = [math.floor(math.hypot((a + o[0] - cy) * m / H, (b + o[1] - cx) * m / W) - Q + 0.5) for o in disc]
                 turn = np.arange(k + 3, ARC + 1) / Q

@@ -23,20 +23,22 @@
 //    5. What those outlines leave over is a weaker object found together with a stronger one. It gets its own outline when it stands
 //       alone above three times the noise and the smoothing of step 3 would have found it without the other.
 //    6. Objects under half the typical height (`leastHeight`) are counted in `weaker` and left out: scratches and wrinkles of a support
-//       are real, but seldom what is asked for. Heights are read as in steps 4 and 5, so a small object is not taken for a weak one; the
-//       typical height is the median over the area of the typical objects of step 3.
-//  An uneven background is a choice of the caller (`unevenBackground`), as in ImageJ and ParticleSpy: then each picture is first
-//  levelled by the median of its surroundings, at the scale that gives the sharpest outlines. Objects wider than about twice that
-//  scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background.
+//       are real, but seldom what is asked for. Heights are read as in steps 4 and 5; the typical height is the median over the area of
+//       the typical objects of step 3. Where contrast follows thickness (HAADF, mass-thickness contrast of spheres) small particles are
+//       low, and those under half the typical size are left out too: a size distribution needs `leastHeight` 0.
+//  An uneven background is a choice of the caller (`unevenBackground`), as in ImageJ and ParticleSpy: then each picture is first levelled
+//  by a surface of second order and the median of its surroundings, at the scale that gives the sharpest outlines. Objects wider than about
+//  twice that scale (16 pixels up to a sixteenth of the picture's shorter side) are then taken for background.
 //
 //  LIMITS. The rate holds for noise that is even over the picture; bend contours and lattice fringes are not noise. Strongly skewed,
 //  correlated noise is found as objects: the speckle of a dark-field picture of an amorphous film always, the sum of ten such pictures at
-//  the stated rate; so may be counts far under one a pixel that were smoothed before. Objects four noise units high or more leave the noise
-//  read alone up to 30 % of the area; two units high they raise it by 6 % at a tenth of the area, 17 % at a fifth and 39 % at 30 %. From
-//  about 40 % on there is no longer a background to measure. A picture without any noise (a simulation) has no such limit and gives nil:
-//  threshold it. A small group of small objects close together, three to five noise units high, can come back as one: give the smoothing
-//  then. Pictures of few counts are smoothed over at least 50 counts. No Python package has this method whole: tools/noise-
-//  limits/reference.py is a second writing of it on SciPy, and the pins compare the two.
+//  the stated rate; so may be counts far under one a pixel that were smoothed before, an offset for each scan line as strong as the noise,
+//  and counts whose noise changes across the picture. Objects four noise units high or more leave the noise read alone up to 30 % of the
+//  area; two units high they raise it by 6 % at a tenth of the area, 17 % at a fifth and 39 % at 30 %. From about 40 % on there is no
+//  longer a background to measure. A picture without any noise (a simulation) has no such limit and gives nil: threshold it. A small group
+//  of small objects close together, three to five noise units high, can come back as one: give the smoothing then. Pictures of few counts
+//  are smoothed over at least 50 counts. No Python package has this method whole: tools/noise- limits/reference.py is a second writing of
+//  it on SciPy, and the pins compare the two.
 
 import Foundation
 import ImagoCore
@@ -61,6 +63,7 @@ public nonisolated enum ObjectDetection {
         public var falseAlarmRate: Double
         /// How high an object must be against the typical one, 0 to 1. Weaker ones are counted in `Detection.weaker`; 0 returns them too.
         /// The typical height is the median over the area of the objects that reach half of `Detection.contrast`.
+        /// Use 0 for a size distribution where contrast follows thickness: a sphere under about half the typical size is a weaker one.
         public var leastHeight: Double
 
         public init(side: Side? = nil, smoothing: Double? = nil, unevenBackground: Bool = false, falseAlarmRate: Double = 0.01,
@@ -88,6 +91,7 @@ public nonisolated enum ObjectDetection {
         /// The outlines' sharpness against the noise, the score the choices were ranked by.
         public let sharpness: Double
         /// Objects above the noise that `mask` leaves out, because they are lower than `Settings.leastHeight` asks.
+        /// Scratches and wrinkles, but also small particles where contrast follows thickness.
         public let weaker: Int
 
         public init(mask: [Bool], side: Side, smoothing: Double, backgroundScale: Double?, noise: Double, limit: Double,
@@ -625,8 +629,9 @@ public nonisolated enum ObjectDetection {
         return med
     }
 
-    /// The median of the block means within 2 · `scale` (blocks of a quarter of it), smoothed by a block, bilinear between the
-    /// blocks' centres. Past the picture's edge the background goes on along its slope (NumPy's `reflect_type="odd"`).
+    /// A surface of second order through the block means (blocks of a quarter of `scale`), and on it the median of what is left within
+    /// 2 · `scale`, smoothed by a block, bilinear between the blocks' centres. Without the surface the median bends off at the picture's
+    /// edges, and the corners of an unevenly lit picture come out as objects. Past the picture's edge the background goes on along its slope (NumPy's `reflect_type="odd"`).
     private static func background(_ a: [Float], _ rows: Int, _ columns: Int, scale: Int) throws -> [Float] {
         let k = max(1, scale / 4), h = (rows + k - 1) / k, w = (columns + k - 1) / k
         var sum = [Double](repeating: 0, count: h * w), size = sum
@@ -634,6 +639,10 @@ public nonisolated enum ObjectDetection {
             for c in 0..<columns { sum[(r / k) * w + c / k] += Double(a[r * columns + c]); size[(r / k) * w + c / k] += 1 }
         }
         for i in sum.indices { sum[i] /= size[i] }
+        // The blocks' centres, -1 to 1 over the picture.
+        func middle(_ i: Int, _ n: Int) -> Double { Double(i * k + min((i + 1) * k, n)) / Double(n) - 1 }
+        let surface = surface(through: sum, rows: h, columns: w, y: (0..<h).map { middle($0, rows) }, x: (0..<w).map { middle($0, columns) })
+        for r in 0..<h { for c in 0..<w { sum[r * w + c] -= value(of: surface, middle(r, rows), middle(c, columns)) } }
         let reach = 2 * scale / k, pad = max(0, min(reach + 4, min(h, w) - 1)), ph = h + 2 * pad, pw = w + 2 * pad
         // Rows first, then columns, as NumPy pads its axes.
         var padded = [Double](repeating: 0, count: ph * pw)
@@ -679,10 +688,45 @@ public nonisolated enum ObjectDetection {
             for c in 0..<columns {
                 let (c0, c1, fc) = x[c]
                 let upper = q[r0 * w + c0] * (1 - fc) + q[r0 * w + c1] * fc, lower = q[r1 * w + c0] * (1 - fc) + q[r1 * w + c1] * fc
-                out[r * columns + c] = Float(upper * (1 - fr) + lower * fr)
+                let v = (Double(r) + 0.5) * 2 / Double(rows) - 1, u = (Double(c) + 0.5) * 2 / Double(columns) - 1
+                out[r * columns + c] = Float(upper * (1 - fr) + lower * fr + value(of: surface, v, u))
             }
         }
         return out
+    }
+
+    /// 1, y, x, y², yx and x² with the factors `s`.
+    private static func value(of s: [Double], _ y: Double, _ x: Double) -> Double {
+        s[0] + s[1] * y + s[2] * x + (s[3] * y + s[4] * x) * y + s[5] * x * x
+    }
+
+    /// Least squares through the blocks, six times, each time without those that stand out of the last surface (the objects): zero when
+    /// too few are left.
+    private static func surface(through q: [Double], rows: Int, columns: Int, y: [Double], x: [Double]) -> [Double] {
+        var s = [Double](repeating: 0, count: 6), used = [Bool](repeating: true, count: q.count)
+        for _ in 0..<6 {
+            guard min(rows, columns) >= 3, used.count(where: { $0 }) >= 12 else { break }
+            var a = [[Double]](repeating: [Double](repeating: 0, count: 7), count: 6)
+            for i in q.indices where used[i] {
+                let v = y[i / columns], u = x[i % columns], line = [1, v, u, v * v, v * u, u * u, q[i]]
+                for m in 0..<6 { for n in 0..<7 { a[m][n] += line[m] * line[n] } }
+            }
+            // Gauss's elimination with the largest pivot.
+            for m in 0..<6 {
+                let top = (m..<6).max { abs(a[$0][m]) < abs(a[$1][m]) } ?? m
+                a.swapAt(m, top)
+                guard abs(a[m][m]) > 1e-9 else { return s }
+                for n in 0..<6 where n != m {
+                    let f = a[n][m] / a[m][m]
+                    for l in m..<7 { a[n][l] -= f * a[m][l] }
+                }
+            }
+            s = (0..<6).map { a[$0][6] / a[$0][$0] }
+            let off = q.indices.map { abs(q[$0] - value(of: s, y[$0 / columns], x[$0 % columns])) }
+            let sorted = off.sorted(), n = sorted.count, half = (sorted[(n - 1) / 2] + sorted[n / 2]) / 2
+            used = off.map { $0 <= 2.5 * 1.4826 * half }
+        }
+        return s
     }
 }
 
