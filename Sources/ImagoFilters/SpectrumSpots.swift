@@ -90,7 +90,7 @@ public nonisolated enum SpectrumSpots {
         func spread(_ c: [Double]) -> Double { c[0] + 2 * c.dropFirst().reduce(0, +) }
         let binsPerFree = spread(correlation.rows) * spread(correlation.columns)
         let discs = [0, 1.5, 3].map(Disc.init)
-        let maxima = try field.maxima(discs, excluded: Double(settings.excludedRadius), least: extent.least / extent.most)
+        let maxima = try field.maxima(discs, excluded: Double(settings.excludedRadius), least: max(extent.least / extent.most, .leastNonzeroMagnitude))
         let tries = Double(3 * maxima.bins)
         guard tries > 0 else { return [] }
         var found: [Spot] = []
@@ -99,8 +99,9 @@ public nonisolated enum SpectrumSpots {
             for (a, b) in disc.bins { for (c, d) in disc.bins { shared += correlation.rows[abs(a - c)] * correlation.columns[abs(b - d)] } }
             let free = Double(disc.bins.count * disc.bins.count) / shared
             // What a maximum must stand above its ring to be kept whatever the other backgrounds say: they only raise the background and
-            // widen the law, and no law is narrower than this one. At a rate of 1 every maximum is kept.
-            let floor = settings.falseAlarmRate == 1 ? 0 : (1 - 1e-9) * FLaw.ratio(ofTail: settings.falseAlarmRate / tries, 2 * free, 2 * 0.48 * 1e6 / binsPerFree)
+            // widen the law, and that far out no law is narrower than this one. At a rate of 1 every maximum is kept.
+            let asked = settings.falseAlarmRate / tries
+            let floor = settings.falseAlarmRate == 1 || asked > 0.01 ? 0 : (1 - 1e-9) * FLaw.ratio(ofTail: asked, 2 * free, 2 * 0.48 * 1e6 / binsPerFree)
             for (_, mean, r, c) in candidates {
                 try Task.checkCancellation()
                 guard let ground = field.background(r, c, radius: disc.radius, disc: disc.bins, below: mean * log(2) / floor),
@@ -133,9 +134,10 @@ public nonisolated enum SpectrumSpots {
 
         init<P: BinaryFloatingPoint & Sendable>(_ power: [P], _ rows: Int) throws {
             let columns = power.count / rows
-            for part in try ObjectDetection.inParallel(SpectrumSpots.parts(rows, columns), { part -> (Double, Double) in
+            let bands = SpectrumSpots.bands(rows, columns)
+            for part in try ObjectDetection.inParallel(bands.count, { part -> (Double, Double) in
                 var most = P.zero, least = P.infinity
-                let band = SpectrumSpots.band(part, of: rows, columns)
+                let band = bands[part]
                 try power.withUnsafeBufferPointer { p in
                     var isPower = true
                     for i in band.lowerBound * columns..<band.upperBound * columns {
@@ -151,14 +153,11 @@ public nonisolated enum SpectrumSpots {
         }
     }
 
-    /// How many bands `rows` lines of `length` are worked in at once: one core each, and one band for a small spectrum.
-    private static func parts(_ rows: Int, _ length: Int) -> Int {
-        rows * length < 1 << 16 ? 1 : min(rows, ProcessInfo.processInfo.activeProcessorCount)
-    }
-
-    private static func band(_ part: Int, of rows: Int, _ length: Int) -> Range<Int> {
-        let parts = parts(rows, length)
-        return rows * part / parts..<rows * (part + 1) / parts
+    /// The bands that `rows` lines of `length` are worked in at once. They follow from the size alone: a running sum's last digits depend
+    /// on where a band begins, and the result must not depend on how many cores are free.
+    private static func bands(_ rows: Int, _ length: Int) -> [Range<Int>] {
+        let count = max(1, min(rows, 16, rows * length >> 16))
+        return (0..<count).map { rows * $0 / count..<rows * ($0 + 1) / count }
     }
 
     /// The bins within a radius of one.
@@ -234,9 +233,9 @@ public nonisolated enum SpectrumSpots {
         func maxima(_ discs: [Disc], excluded: Double, least: Double) throws -> Maxima {
             let lines = rows - centreRow
             var all = Maxima()
-            for band in try ObjectDetection.inParallel(SpectrumSpots.parts(lines, columns), { part in
-                let band = SpectrumSpots.band(part, of: lines, columns)
-                return maxima(discs, centreRow + band.lowerBound..<centreRow + band.upperBound, excluded, least)
+            let bands = SpectrumSpots.bands(lines, columns)
+            for band in try ObjectDetection.inParallel(bands.count, { part in
+                maxima(discs, centreRow + bands[part].lowerBound..<centreRow + bands[part].upperBound, excluded, least)
             }) {
                 all.bins += band.bins
                 for d in discs.indices { all.ofDisc[d] += band.ofDisc[d] }

@@ -284,6 +284,23 @@ import Testing
         #expect(throws: FilterError.self) { try SpectrumSpots.find(power: .float32(p), rows: rows, columns: columns) }
     }
 
+    /// One bin so weak against the strongest that their quotient is below the least Double hides no spot.
+    @Test func aBinNextToNothingHidesNoSpot() throws {
+        let n = 128, a = normal(n * n, seed: 10), b = normal(n * n, seed: 11)
+        var p: [Double] = zip(a, b).map { (x: Float, y: Float) -> Double in
+            let power = Double(x * x + y * y) / 2
+            return power * 1e298
+        }
+        for k in 0..<60 {
+            let row = 68 + k, column = 20 + (k * 37) % 90
+            p[row * n + column] = 1e300
+        }
+        let spots = try SpectrumSpots.find(power: p, rows: n, columns: n)
+        p[5] = 1e-30
+        #expect(spots.count > 20)
+        #expect(try SpectrumSpots.find(power: p, rows: n, columns: n) == spots)
+    }
+
     /// The rings of an amorphous film under a lens with astigmatism: ovals, not spots.
     @Test(arguments: [1.0, 1.05, 1.1]) func ovalRingsHoldNoSpots(_ axes: Double) throws {
         let n = 256
