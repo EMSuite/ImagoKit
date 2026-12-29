@@ -99,7 +99,8 @@ public nonisolated enum Thresholding {
             if x >= edges[index + 1] && index != n - 1 { index += 1 }
             counts[index] += 1
         }
-        let centers = (0..<n).map { (edges[$0] + edges[$0 + 1]) / 2 }
+        // The type is named: without it a busy Mac's compiler may give up on the expression.
+        let centers = (0..<n).map { bin -> T in (edges[bin] + edges[bin + 1]) / 2 }
         return (counts, centers)
     }
 

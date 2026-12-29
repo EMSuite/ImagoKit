@@ -113,9 +113,8 @@ public nonisolated enum GeometricPhaseAnalysis {
         let spectrum: ComplexImage<Double>
         do { spectrum = try FFTSurface.fft2(ComplexImage(rows: rows, columns: columns, real: image)) } catch { throw E.fftSetup }
 
-        // signed frequencies as numpy.fft.fftfreq
-        let fr = (0..<rows).map { Double($0 < (rows + 1) / 2 ? $0 : $0 - rows) / Double(rows) }
-        let fc = (0..<columns).map { Double($0 < (columns + 1) / 2 ? $0 : $0 - columns) / Double(columns) }
+        let fr = (0..<rows).map { FFT2DDouble.fftfreq($0, rows) }
+        let fc = (0..<columns).map { FFT2DDouble.fftfreq($0, columns) }
 
         var phases: [[Double]] = [], amps: [[Double]] = [], grads: [(r: [Double], c: [Double])] = []
         for g in [g1, g2] {
@@ -127,7 +126,7 @@ public nonisolated enum GeometricPhaseAnalysis {
                 let dr = fr[i] - g.row
                 for j in 0..<columns {
                     let dc = fc[j] - g.column
-                    let m = exp(-(dr * dr + dc * dc) * inv2s2)
+                    let exponent = -(dr * dr + dc * dc) * inv2s2, m = exp(exponent)
                     mre[i * columns + j] = spectrum.re[i * columns + j] * m
                     mim[i * columns + j] = spectrum.im[i * columns + j] * m
                 }

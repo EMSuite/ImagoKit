@@ -129,7 +129,12 @@ public nonisolated enum ImageResampling {
         let nominator = gridMode ? Double(n) : Double(n - 1)
         let divisor = gridMode ? Double(m) : Double(m - 1)
         let zoom = divisor != 0 ? nominator / divisor : 1
-        return (0..<m).map { k in gridMode ? (Double(k) + 0.5) * zoom - 0.5 : Double(k) * zoom }
+        // Statements of their own: as one expression a busy Mac's compiler may give up on it.
+        return (0..<m).map { k -> Double in
+            let position = Double(k)
+            if gridMode { return (position + 0.5) * zoom - 0.5 }
+            return position * zoom
+        }
     }
 
     private static func splineField(_ image: Micrograph, _ order: ShiftOrder, _ mode: ShiftMode, _ cval: Double) throws -> LineProfile.SplineField {

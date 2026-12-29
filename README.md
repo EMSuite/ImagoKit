@@ -39,7 +39,7 @@ package is built and tested on macOS only. Linux is not supported yet.
 | `ImagoAlignment` | `ImageResampling`: `zoom` and `rotate` (2D, orders 0 to 5) | `scipy.ndimage.zoom`, `rotate` | 0.8.0 |
 | `ImagoFFT` / `ImagoCore` | 1D `rfft`/`irfft`; a real-input 2D path and a mixed-radix Float64 plan (speed; same numbers) | `numpy.fft` | 0.8.0 |
 | `ImagoFilters` | `FFTFilter` (an image filtered through its FFT by a transfer function, or by a kernel through the padded FFT, rescaled to its integer type) and `AdaptiveHistogramEqualization` (CLAHE), for 8-bit and 16-bit images | `kikuchipy.signals.EBSD.fft_filter` and `adaptive_histogram_equalization` (kikuchipy 0.13.1), `skimage.exposure.equalize_adapthist` | next minor |
-| `ImagoColumns` | atom columns: `ColumnFinder`, `ColumnRefinement` (centre of mass, 2D Gaussian fits, dumbbells), `ColumnModel` (an image without the fitted columns), `ColumnPlanes` (atomic planes and their distances), `ColumnStrain` (strain, rotation and sublattice shifts from the positions) | Atomap 0.4.2; strain: planted lattices | next minor |
+| `ImagoColumns` | atom columns: `ColumnFinder` (with a separation suggested from the image), `ColumnRefinement` (centre of mass, 2D Gaussian fits, dumbbells), `ColumnModel` (an image without the fitted columns), `ColumnPlanes` (atomic planes and their distances), `ColumnStrain` (strain, rotation and sublattice shifts from the positions), `ColumnScatter` (how well positions repeat) | Atomap 0.4.2; strain: planted lattices | next minor |
 
 `docs/benchmarks.md` has the timings against the Python packages. Open work is in the [issues](https://github.com/EMSuite/ImagoKit/issues).
 
