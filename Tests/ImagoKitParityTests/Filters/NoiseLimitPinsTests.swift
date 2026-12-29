@@ -9,10 +9,10 @@ import Testing
 
 struct NoiseLimitPins: Decodable, Sendable {
     struct Found: Decodable, Sendable {
-        let side: Int, sigma, scale, noise, limit, contrast, sharpness: Double, mask: Data, parts: Int, areas: [Int]
+        let side: Int, sigma, scale, noise, limit, contrast, sharpness: Double, weaker: Int, mask: Data, parts: Int, areas: [Int]
     }
     struct Object: Decodable, Sendable, CustomStringConvertible {
-        let name: String, rows, columns: Int, pixels: Data, side: Int?, sigma: Double?, uneven: Bool?, found: Found?
+        let name: String, rows, columns: Int, pixels: Data, side: Int?, sigma: Double?, uneven: Bool?, least_height: Double?, found: Found?
         var description: String { name }
     }
     struct Shape: Decodable, Sendable, CustomStringConvertible {
@@ -45,10 +45,12 @@ private func close(_ a: Double, _ b: Double, _ rtol: Double) -> Bool { abs(a - b
 
 @Test(arguments: NoiseLimitPins.all.objects)
 func objectsMatchTheReference(_ c: NoiseLimitPins.Object) throws {
-    let settings = ObjectDetection.Settings(side: c.side.flatMap(ObjectDetection.Side.init), smoothing: c.sigma, unevenBackground: c.uneven ?? false)
+    let settings = ObjectDetection.Settings(side: c.side.flatMap(ObjectDetection.Side.init), smoothing: c.sigma, unevenBackground: c.uneven ?? false,
+                                            leastHeight: c.least_height ?? 0.5)
     let got = try ObjectDetection.find(c.pixels.map(Float.init), rows: c.rows, columns: c.columns, settings: settings)
     guard let want = c.found else { #expect(got == nil); return }
     let d = try #require(got)
+    #expect(d.weaker == want.weaker)
     #expect(d.side.rawValue == want.side && d.smoothing == want.sigma && (d.backgroundScale ?? 0) == want.scale)
     // A noiseless picture's noise is the rounding of its smoothing: only its objects are compared.
     if want.noise > 0 {

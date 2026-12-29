@@ -141,6 +141,44 @@ import Testing
         }
     }
 
+    /// A disc a quarter as high as two others and far from them: counted by default, returned when asked for.
+    @Test func aWeakerDiscFarAwayIsCountedOrReturned() throws {
+        var a = planted(256, noise: 29, 20) { r, c in (r - 60) * (r - 60) + (min(abs(c - 60), abs(c - 190))) * (min(abs(c - 60), abs(c - 190))) <= 625 }
+        for r in 0..<256 { for c in 0..<256 where (r - 190) * (r - 190) + (c - 120) * (c - 120) <= 100 { a[r * 256 + c] += 5 } }
+        let some = try #require(try ObjectDetection.find(a, rows: 256, columns: 256))
+        #expect(some.weaker == 1 && !some.mask[190 * 256 + 120])
+        let all = try #require(try ObjectDetection.find(a, rows: 256, columns: 256, settings: .init(leastHeight: 0)))
+        #expect(all.weaker == 0 && all.mask[190 * 256 + 120])
+        #expect(try ObjectDetection.separate(all.mask, rows: 256, columns: 256).count == 3)
+    }
+
+    /// Smoothing flattens a small disc more than a large one: of the same height, neither is the weaker.
+    @Test func smallDiscsOfTheSameHeightAreNotWeaker() throws {
+        let a = planted(256, noise: 31, 6) { r, c in
+            let far = { (y: Int, x: Int) in (r - y) * (r - y) + (c - x) * (c - x) }
+            return far(70, 70) <= 900 || far(70, 190) <= 900 || [(190, 50), (190, 110), (190, 170), (150, 220)].contains { far($0.0, $0.1) <= 16 }
+        }
+        let d = try #require(try ObjectDetection.find(a, rows: 256, columns: 256))
+        #expect(d.weaker == 0)
+        #expect(try ObjectDetection.separate(d.mask, rows: 256, columns: 256).count == 6)
+    }
+
+    /// Sixteen small discs close together are not one large object.
+    @Test func aSmallGroupStaysApart() throws {
+        var apart = 0
+        for seed in 1...8 as ClosedRange<UInt64> {
+            let a = planted(256, noise: seed, 6) { r, c in
+                (0..<16).contains { i in
+                    let y = r - 108 - 13 * (i / 4), x = c - 108 - 13 * (i % 4)
+                    return y * y + x * x <= 16
+                }
+            }
+            let d = try #require(try ObjectDetection.find(a, rows: 256, columns: 256))
+            if try ObjectDetection.separate(d.mask, rows: 256, columns: 256).count == 16 { apart += 1 }
+        }
+        #expect(apart == 8, "\(apart) of 8")
+    }
+
     /// A speck of a few pixels, far under what a smoothing of 16 can find, is not let in by the large disc beside it.
     @Test func aSpeckBesideALargeDiscIsNotAnObject() throws {
         var a = planted(160, noise: 23, 30) { r, c in (r - 80) * (r - 80) + (c - 60) * (c - 60) <= 225 }
@@ -220,6 +258,40 @@ import Testing
         #expect(pictures <= 1, "\(pictures) of 10")
     }
 
+    /// A wave along an axis, or one bin off it, is one spot at its own bin, not a second one at its mirror image.
+    @Test(arguments: [(0, 40), (1, 40), (40, 0), (40, 30)]) func aWaveIsOneSpotAtItsBin(_ row: Int, _ column: Int) throws {
+        let n = 256
+        for seed in 1...6 as ClosedRange<UInt64> {
+            let a = normal(n * n, seed: seed), b = normal(n * n, seed: seed &+ 1000)
+            var p = [Double](repeating: 0, count: n * n)
+            for i in p.indices {
+                // A real picture's spectrum: each bin the conjugate of its mirror image.
+                let r = i / n - n / 2, c = i % n - n / 2
+                let j = ((n - i / n) % n) * n + (n - i % n) % n
+                let first = min(i, j), wave = (r == row && c == column) || (r == -row && c == -column) ? 30.0 : 0
+                let re = Double(a[first]) + wave, im = Double(b[first])
+                p[i] = (re * re + im * im) / 2
+            }
+            let spots = try SpectrumSpots.find(power: p, rows: n, columns: n)
+            #expect(spots.map(\.row) == [n / 2 + row] && spots.map(\.column) == [n / 2 + column], "seed \(seed): \(spots)")
+        }
+    }
+
+    /// An offset for each scan line, two noise units strong, lies in one column of the spectrum.
+    @Test func lineNoiseHoldsNoSpots() throws {
+        let n = 256
+        var pictures = 0
+        for seed in 1...20 as ClosedRange<UInt64> {
+            let a = normal(n * n, seed: seed), b = normal(n * n, seed: seed &+ 1000)
+            let p = (0..<n * n).map { (i: Int) -> Double in
+                let power = Double(a[i] * a[i] + b[i] * b[i]) / 2
+                return i % n == n / 2 ? power * Double(1 + 4 * n) : power
+            }
+            if try !SpectrumSpots.find(power: p, rows: n, columns: n).isEmpty { pictures += 1 }
+        }
+        #expect(pictures <= 1, "\(pictures) of 20")
+    }
+
     /// Uneven illumination without a window leaves streaks along the axes, |F| ~ 1 / k: not spots.
     @Test func theStreaksOfUnevenIlluminationHoldNoSpots() throws {
         let n = 128
@@ -243,6 +315,7 @@ import Testing
         #expect(throws: FilterError.self) { try ObjectDetection.find(a.map { _ in .nan }, rows: 4, columns: 4) }
         #expect(throws: FilterError.self) { try ObjectDetection.find(a, rows: 4, columns: 4, settings: .init(smoothing: -1)) }
         #expect(throws: FilterError.self) { try ObjectDetection.find(a, rows: 4, columns: 4, settings: .init(falseAlarmRate: 0)) }
+        #expect(throws: FilterError.self) { try ObjectDetection.find(a, rows: 4, columns: 4, settings: .init(leastHeight: 2)) }
         #expect(throws: FilterError.shape) { try ObjectDetection.separate([true], rows: 2, columns: 2) }
         #expect(throws: FilterError.shape) { try SpectrumSpots.find(power: [1], rows: 2, columns: 2) }
         #expect(throws: FilterError.self) { try SpectrumSpots.find(power: [-1], rows: 1, columns: 1) }

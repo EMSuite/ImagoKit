@@ -137,8 +137,29 @@ def attempt(im, side, sigma, scale, rate, grounds, fine):
     seeds = e > high * grow
     if not seeds.any():
         return None
-    contrast = float(np.median(thinned(e[seeds])))
-    mask = apply_hysteresis_threshold(e, contrast / 2, max(high, contrast / 2))
+    # Each object to half its own height: the median of what lies above half its highest place.
+    lab = label(e > high, connectivity=2)
+    index = np.arange(1, lab.max() + 1)
+    held = np.zeros(lab.max() + 1, bool)
+    held[lab[seeds]] = True
+    held[0] = False
+    top = np.append(0, ndi.maximum(e, lab, index))
+    height = np.append(0, ndi.median(e, np.where(e > top[lab] / 2, lab, 0), index))
+    contrast = float(np.median(thinned(e[held[lab]])))
+    level = np.minimum(height, contrast) / 2
+    region = held[lab]
+    mask = region & (e > level[lab])
+    # An object under twice the limit goes on below it, down to half its height.
+    low = held & (height < 2 * high)
+    if low.any():
+        ny, nx = ndi.distance_transform_edt(~region, return_distances=False, return_indices=True)
+        near = lab[ny, nx]
+        below = low[near] & (lab == 0) & (e > height[near] / 2)
+        joined = label(mask | below, connectivity=2)
+        reached = np.zeros(joined.max() + 1, bool)
+        reached[joined[mask]] = True
+        mask = reached[joined] & (mask | below)
+        region = region | mask
     lab = label(mask, connectivity=2)
     c = np.bincount(lab.ravel())
     keep = c > math.pi * (1.1774 * sigma) ** 2  # larger than one resolution element
@@ -147,15 +168,18 @@ def attempt(im, side, sigma, scale, rate, grounds, fine):
     if not mask.any():
         return None
     gy, gx = np.gradient(s)
-    outline = mask & ~ndi.binary_erosion(mask, border_value=1)
+    # The typical objects choose the smoothing: those at least half as high as the median over the objects' area.
+    lab = label(mask, connectivity=2)
+    typical = np.append(False, ndi.maximum(e, lab, np.arange(1, lab.max() + 1)) >= contrast / 2)[lab]
+    outline = typical & ~ndi.binary_erosion(mask, border_value=1)
     if not outline.any():
         return None
     unit = max(n * math.sqrt(4 * math.log(2) / f2), 1e-6 * contrast)
     sharp = float(np.hypot(gy, gx)[outline].astype(float).mean()) / unit * math.sqrt(outline.sum())
-    return dict(mask=mask, side=side, sigma=sigma, scale=scale or 0, noise=n, limit=high, contrast=contrast, sharpness=sharp)
+    return dict(mask=mask, region=region, side=side, sigma=sigma, scale=scale or 0, noise=n, limit=high, contrast=contrast, sharpness=sharp)
 
 
-def find(im, side=None, sigma=None, uneven=False, rate=0.01):
+def find(im, side=None, sigma=None, uneven=False, rate=0.01, least_height=0.5):
     im = despiked((im.astype(float) - float(np.median(thinned(im)))).astype(np.float32))
     S = min(im.shape)
     # Counts too few, or rounding too coarse, for a normal law: smooth over at least 50 pixels that differ from the most common value.
@@ -182,7 +206,14 @@ def find(im, side=None, sigma=None, uneven=False, rate=0.01):
             best = r
     if best is None:
         return None
-    best["mask"] = redrawn(im, best, grounds, least)
+    best["mask"], tall = redrawn(im, best, grounds, least)
+    # Objects far less high than the typical one (the median over the objects' area) are counted, not returned.
+    lab = label(best["mask"], connectivity=2)
+    height = np.append(0, ndi.median(tall, lab, np.arange(1, lab.max() + 1)))
+    kept = height >= least_height * float(np.median(tall[best["mask"]]))
+    kept[0] = False
+    best["weaker"] = int((~kept[1:]).sum())
+    best["mask"] = kept[lab]
     holes = label(~best["mask"], connectivity=1)
     c = np.bincount(holes.ravel())
     small = c <= math.pi * (1.1774 * best["sigma"]) ** 2
@@ -219,7 +250,7 @@ def redrawn(im, best, grounds, least=0):
     away, (ny, nx) = ndi.distance_transform_edt(found == 0, return_indices=True)
     owner = np.where(away <= 2 * best["sigma"], found[ny, nx], 0)
     first = core(found)
-    out = np.zeros(im.shape, bool)
+    out, tall = np.zeros(im.shape, bool), np.zeros(im.shape, np.float32)
     waiting = np.ones(count + 1, bool)
     waiting[0] = False
     for sigma in (o for o in OUTLINES if o >= least):
@@ -243,8 +274,15 @@ def redrawn(im, best, grounds, least=0):
         keep &= held
         new = keep[lab]
         out |= new
+        tall[new] = height[owner[new]]
         waiting[owner[new]] = False
-    out |= waiting[found]
+    if waiting.any():
+        s = ndi.gaussian_filter(im, best["sigma"])
+        e = (s - grounds[best["scale"]] if best["scale"] else s) * best["side"]
+        height = np.zeros(count + 1)
+        height[1:] = ndi.median(e - noise(e)[0], first, np.arange(1, count + 1))
+        out |= waiting[found]
+        tall[waiting[found]] = height[found[waiting[found]]]
     # What is left over: a weaker object beside a stronger one, found with it as one. It stands alone above three times the noise at some
     # smoothing (the stronger one's soft edge hangs together with it), and the smoothing that found both would have found it without the other.
     first = True
@@ -253,10 +291,10 @@ def redrawn(im, best, grounds, least=0):
         e = (s - grounds[best["scale"]] if best["scale"] else s) * best["side"]
         m, n = noise(e)[:2]
         e = e - m
-        if first and not (ndi.gaussian_filter(np.where(best["mask"] & ~out, e, 0).astype(im.dtype), best["sigma"]) > best["limit"]).any():
+        if first and not (ndi.gaussian_filter(np.where(best["region"] & ~out, e, 0).astype(im.dtype), best["sigma"]) > best["limit"]).any():
             break  # mostly nothing but soft edges is left over, and all of it together would not have been found
         first = False
-        above = (best["mask"] & (e > 3 * n)) | out
+        above = (best["region"] & (e > 3 * n)) | out
         while True:
             lab = label(above, connectivity=2)
             alone = np.ones(lab.max() + 1, bool)
@@ -280,7 +318,8 @@ def redrawn(im, best, grounds, least=0):
             if not keep.any():
                 break
             out |= keep[lab]
-    return out
+            tall[keep[lab]] = height[left[keep[lab]]]
+    return out, tall
 
 
 def separate(mask, neck=0.9, pixels=1.5):
@@ -332,7 +371,7 @@ def window_correlation(w, count=7):
 
 
 def spots(power, taper=None, rate=0.01, spacing=8, excluded=6, candidates=200):
-    P = power.astype(float)
+    P = power.astype(float) / max(float(power.max()), 1e-300)
     H, W = P.shape
     cy, cx, m = H // 2, W // 2, min(H, W)
     cr, cc = taper if taper else (np.eye(1, 7)[0], np.eye(1, 7)[0])
@@ -362,7 +401,7 @@ def spots(power, taper=None, rate=0.01, spacing=8, excluded=6, candidates=200):
             ok = (dd >= max(spacing / 2, r + 3)) & (dd <= 2 * spacing) & (a + dy >= 0) & (a + dy < H) & (b + dx >= 0) & (b + dx < W)
             ring = P[(a + dy)[ok], (b + dx)[ok]]
             t0 = math.atan2((a - cy) * m / H, (b - cx) * m / W)
-            found = [(np.median(ring), ring.size)] if ring.size >= 8 else []
+            found = [(np.median(ring), ring.size, 1.0)] if ring.size >= 8 else []
             for tilt in TILTS:
                 steps = np.arange((r + 3) / Q, min(max(48 / Q, 0.7), 1.2) if tilt == 0 else ARC / Q, 1 / Q)
                 arc = []
@@ -377,7 +416,7 @@ def spots(power, taper=None, rate=0.01, spacing=8, excluded=6, candidates=200):
                 if tilt == 0:
                     round_ = arc
                 if arc.size >= 8:
-                    found.append((np.median(arc), arc.size))
+                    found.append((np.median(arc), arc.size, 1.0))
             arc = round_
             for sign in (1, -1):
                 u = L + sign * np.arange(r + 3, 2 * spacing + 1)
@@ -386,38 +425,57 @@ def spots(power, taper=None, rate=0.01, spacing=8, excluded=6, candidates=200):
                 xx = np.floor(cx + u * (b - cx) / L + 0.5).astype(int)
                 k2 = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
                 if k2.sum() >= 4:
-                    found.append((np.median(P[yy[k2], xx[k2]]), min(ring.size, arc.size)))
-            # The streaks that a picture's unmatched edges leave along the axes: row by row beside the spot, and column by column.
-            for near, along in ((abs(a - cy), 1), (abs(b - cx), 0)):
-                if near > spacing:
-                    continue
-                total, number, whole = 0.0, 0, True
-                for j in range(-k, k + 1):
-                    share = sum((o[0] if along else o[1]) == j for o in disc)
-                    if not share:
-                        continue
-                    u = np.concatenate([np.arange(-2 * spacing, -k - 2), np.arange(k + 3, 2 * spacing + 1)])
-                    yy, xx = (np.full(u.size, a + j), b + u) if along else (a + u, np.full(u.size, b + j))
+                    found.append((np.median(P[yy[k2], xx[k2]]), min(ring.size, arc.size), 1.0))
+            # Where the background changes across the disc it is read line by line, weighted as the disc weighs its bins: along the rows and
+            # columns near an axis (the streaks of a picture's unmatched edges, line noise), and along arcs (a steep slope).
+            u = np.concatenate([np.arange(-2 * spacing, -k - 2), np.arange(k + 3, 2 * spacing + 1)])
+            kinds = []
+            if abs(a - cy) <= spacing:
+                kinds.append(([o[0] for o in disc], lambda j: (np.full(u.size, a + j), b + u)))
+            if abs(b - cx) <= spacing:
+                kinds.append(([o[1] for o in disc], lambda j: (a + u, np.full(u.size, b + j))))
+            if k:
+                far = [math.floor(math.hypot((a + o[0] - cy) * m / H, (b + o[1] - cx) * m / W) - Q + 0.5) for o in disc]
+                turn = np.arange(k + 3, ARC + 1) / Q
+                turn = t0 + np.concatenate([-turn, turn])
+                kinds.append((far, lambda j: (np.floor(cy + (Q + j) * np.sin(turn) * H / m + 0.5).astype(int), np.floor(cx + (Q + j) * np.cos(turn) * W / m + 0.5).astype(int))))
+            for lines, place in kinds:
+                total, square, number = 0.0, 0.0, 0
+                for j in sorted(set(lines)):
+                    yy, xx = place(j)
                     k2 = (yy >= 0) & (yy < H) & (xx >= 0) & (xx < W)
-                    whole &= bool(k2.sum() >= 4)
-                    if whole:
-                        total += share * np.median(P[yy[k2], xx[k2]])
-                        number += int(k2.sum())
-                if whole:
-                    found.append((total / len(disc), number))
+                    if k2.sum() < 4:
+                        break
+                    share, middle = lines.count(j), np.median(P[yy[k2], xx[k2]])
+                    total += share * middle
+                    square += share * middle**2
+                    number += int(k2.sum())
+                else:
+                    if square > 0:  # a few bright bins among dark ones count as fewer
+                        found.append((total / len(disc), number, total**2 / (len(disc) * square)))
             if not found:
                 continue
-            med, size = max(found)
+            med, size, alike = max(found)
             if med <= 0:
                 continue
             ratio = M[a, b] / (med / math.log(2))
-            p = stats.f.sf(ratio, 2 * free, 2 * 0.48 * size / spread)  # 0.48: a median's efficiency against a mean, exponential law
-            out.append((min(1.0, p * tries), int(a), int(b), r, ratio))
+            p = stats.f.sf(ratio, 2 * free * alike, 2 * 0.48 * size / spread)  # 0.48: a median's efficiency against a mean, exponential law
+            # At the centre of mass of the power above the background, in the half that is kept.
+            above = np.array([max(P[(a + o[0]) % H, (b + o[1]) % W] - med / math.log(2), 0) for o in disc])
+            top, left = a, b
+            if above.sum() > 0:
+                top += math.floor(above @ [o[0] for o in disc] / above.sum() + 0.5)
+                left += math.floor(above @ [o[1] for o in disc] / above.sum() + 0.5)
+            if top < cy or (top == cy and left < cx):
+                top, left = 2 * cy - top, 2 * cx - left
+            if 0 <= top < H and 0 <= left < W:
+                out.append((min(1.0, p * tries), int(top), int(left), r, ratio))
     out.sort(key=lambda t: (t[0], -t[4]))
     kept = []
     for o in out:
         if o[0] > rate:
             break
-        if all((o[1] - k[1]) ** 2 + (o[2] - k[2]) ** 2 >= spacing**2 for k in kept):
+        # Neither beside a spot already kept nor beside its mirror image.
+        if all((o[1] - k[1]) ** 2 + (o[2] - k[2]) ** 2 >= spacing**2 and (o[1] + k[1] - 2 * cy) ** 2 + (o[2] + k[2] - 2 * cx) ** 2 >= spacing**2 for k in kept):
             kept.append(o)
     return kept

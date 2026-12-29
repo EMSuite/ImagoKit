@@ -38,6 +38,10 @@ def picture(a, gain=12, base=120):
 
 
 g = lambda: rng.normal(size=(N, N))
+later = np.random.default_rng(20261229)  # for pictures added later, so the older ones stay as they are
+h = lambda: later.normal(size=(N, N))
+own = lambda seed: np.random.default_rng(seed).normal(size=(N, N))
+two = np.maximum(disc(45, 45, 25), disc(110, 110, 25))
 slope = 6 * np.sin(x / 45) + 5 * y / N
 scenes = {
     "bright-discs": (picture(3 * np.maximum(disc(50, 50, 14), np.maximum(disc(50, 74, 13), disc(115, 100, 18))) + g()), {}),
@@ -48,16 +52,21 @@ scenes = {
     "noiseless": (picture(3 * disc(80, 80, 20)), {}),
     "weak-beside-strong": (picture(20 * disc(80, 50, 8) + 6 * disc(80, 70, 8) + 6 * disc(80, 116, 8) + g(), 6, 60), {}),
     "strong-and-weaker-merged": (picture(20 * disc(80, 60, 8) + 9 * disc(80, 80, 8) + g(), 6, 60), dict(sigma=8)),
+    "weak-far-from-strong": (picture(20 * np.maximum(disc(35, 35, 18), disc(120, 40, 18)) + 5 * disc(60, 120, 9) + 14 * disc(125, 120, 4) + h(), 6, 60), {}),
+    "weak-far-from-strong, all": (picture(20 * np.maximum(disc(35, 35, 18), disc(120, 40, 18)) + 5 * disc(60, 120, 9) + 14 * disc(125, 120, 4) + h(), 6, 60), dict(least_height=0)),
+    # Its weak parts lie below the limit; and faint lines beside two discs, which do not choose the smoothing.
+    "faint-disc": (picture(0.7 * disc(80, 70, 10) + own(0), 8, 100), {}),
+    "faint-lines": (picture(np.where(two > 0, 8, 2.0 * (y % 32 < 2)) + own(0), 8, 100), {}),
     "counts": ((rng.poisson(0.4 + 1.6 * disc(80, 80, 24))).astype(np.uint8), {}),
     "hot-pixels": (np.where(rng.random((N, N)) < 0.002, 255, picture(2 * disc(80, 80, 18) + g())).astype(np.uint8), {}),
 }
 objects = []
 for name, (im, options) in scenes.items():
     r = ref.find(im, **options)
-    row = dict(name=name, rows=N, columns=N, pixels=base64.b64encode(im.tobytes()).decode(), **{k: options.get(k) for k in ("side", "sigma", "uneven")})
+    row = dict(name=name, rows=N, columns=N, pixels=base64.b64encode(im.tobytes()).decode(), **{k: options.get(k) for k in ("side", "sigma", "uneven", "least_height")})
     if r:
         parts = ref.separate(r["mask"])
-        row["found"] = {k: r[k] for k in ("side", "sigma", "scale", "noise", "limit", "contrast", "sharpness")}
+        row["found"] = {k: r[k] for k in ("side", "sigma", "scale", "noise", "limit", "contrast", "sharpness", "weaker")}
         row["found"].update(mask=bits(r["mask"]), parts=int(parts.max()), areas=np.bincount(parts.ravel())[1:].tolist())
     print(name, row.get("found") and {k: v for k, v in row["found"].items() if k != "mask"})
     objects.append(row)
@@ -82,6 +91,10 @@ for name, im, taper in (
     ("small-particle", (wave(1.6, 0.13, 0.17) + wave(1.2, 0.2, -0.08)) * small + g(), None),
     ("film", film / film.std() + 0.3 * g(), None),
     ("noise", g(), None),
+    ("on-axis", h() + wave(0.3, 0, 30 / N) + wave(0.4, 45 / N, 0), None),
+    ("on-axis-hann", h() + wave(0.5, 1 / N, 30 / N), han),
+    ("line-noise", h() + 1.5 * later.normal(size=(N, 1)) + wave(0.5, 25 / N, 35 / N), None),
+    ("grainy", own(0) + 1.5 * np.exp(-((y - 80) ** 2 + (x - 80) ** 2) / 200) * np.cos(2 * np.pi * 25 * x / N), None),
     ("ramp", g() + 0.03 * x + 0.02 * y + 0.0004 * x * y, None),
     ("astigmatic-film", np.fft.ifft2(np.fft.fft2(g()) * np.sin(np.pi * 16 * ((1.1 * np.fft.fftfreq(N)[:, None]) ** 2 + np.fft.fftfreq(N)[None] ** 2) + 0.4)).real, None),
     ("tapered", wave(0.35, 0.11, 0.21) + g(), han),
